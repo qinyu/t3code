@@ -1,9 +1,10 @@
 name: Daily Nightly Release (Unofficial Codeup)
 
 # Syncs the latest published upstream nightly tag from pingdotgg/t3code,
-# cherry-picks the fork patches (Codeup + same-URL preview tab reuse), builds
-# an unsigned macOS arm64 DMG on the standard free macos-26 runner, and
-# publishes it as a GitHub pre-release.
+# cherry-picks the fork patches (Codeup + same-URL preview tab reuse +
+# unsigned fork in-app updater), builds unsigned macOS arm64 DMG and
+# Windows x64 NSIS installers on standard free runners, and publishes them
+# as a GitHub pre-release.
 
 on:
   schedule:
@@ -30,8 +31,8 @@ concurrency:
 
 env:
   UPSTREAM_REPO: pingdotgg/t3code
-  PATCH_BRANCHES: codeup-source-control-upstream feat/preview-reuse-same-url-tab
-  PATCH_COMMITS: 0654041d84 1a0afab2d1 34c1e04eca
+  PATCH_BRANCHES: codeup-source-control-upstream feat/preview-reuse-same-url-tab feat/fork-dmg-updater
+  PATCH_COMMITS: 0654041d84 1a0afab2d1 49d1b66a6526b2a529ec0b25860fbd4c036d1635 5ffa2511c455efff6e44a9f79cc2d752133ba86b 901ac6f075f5c87773e59fcddec6497f24f0954b 34c1e04eca 14dbf7bbe6e9f7e01b74bb680aa5c3870315afdb c5f326c7dc5928ec7e2bfedaf383aa026bacfb5d 8a1bb4e1330df4917b9835c4d94492209627f1a9
 
 jobs:
   check:
@@ -75,8 +76,8 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Resolved upstream=${upstream_tag} fork=${fork_tag} build=${should_build}"
 
-  build-and-publish:
-    name: Build & publish unsigned macOS arm64 DMG
+  build-mac-arm64:
+    name: Build unsigned macOS arm64 DMG
     needs: check
     if: needs.check.outputs.should_build == 'true'
     runs-on: macos-26
@@ -99,19 +100,18 @@ jobs:
           git fetch --no-tags --depth=1 upstream "refs/tags/${UPSTREAM_TAG}:refs/tags/${UPSTREAM_TAG}"
           git sparse-checkout set --no-cone '/*' '!/.repos/'
           git checkout -b build-nightly "refs/tags/${UPSTREAM_TAG}"
-          # Fetch patch branches so the pinned SHAs are reachable (and shallow enough).
           for branch in $PATCH_BRANCHES; do
-            git fetch --no-tags --depth=5 origin "refs/heads/${branch}:refs/remotes/origin/${branch}"
+            git fetch --no-tags --depth=30 origin "refs/heads/${branch}:refs/remotes/origin/${branch}"
           done
           for sha in $PATCH_COMMITS; do
             echo "Applying patch commit ${sha}..."
             if ! git cherry-pick -x "$sha"; then
               git cherry-pick --abort || true
-              echo "::error::Cherry-pick conflict on ${sha} against ${UPSTREAM_TAG}. Aborting without publishing."
+              echo "::error::Cherry-pick conflict on ${sha} against ${UPSTREAM_TAG}. Aborting."
               exit 1
             fi
           done
-          git log -n 4 --oneline
+          git log -n 10 --oneline
 
       - name: Setup CI dependencies
         uses: ./.github/actions/setup-ci-deps
@@ -121,42 +121,156 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
           GITHUB_REPOSITORY: ""
           T3CODE_DESKTOP_UPDATE_REPOSITORY: ""
+          T3CODE_FORK_UPDATE_REPO: ${{ github.repository }}
+          T3CODE_FORK_RELEASE_TAG: ${{ needs.check.outputs.fork_tag }}
         run: vp run dist:desktop:dmg:arm64
+
+      - name: Upload macOS arm64 DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: t3code-mac-arm64
+          path: release/*.dmg
+          if-no-files-found: error
+          retention-days: 7
+
+  build-win-x64:
+    name: Build unsigned Windows x64 NSIS
+    needs: check
+    if: needs.check.outputs.should_build == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout upstream nightly tag and apply fork patches
+        shell: bash
+        env:
+          UPSTREAM_TAG: ${{ needs.check.outputs.upstream_tag }}
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git init .
+          git config core.longpaths true
+          git config core.autocrlf false
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 upstream "refs/tags/${UPSTREAM_TAG}:refs/tags/${UPSTREAM_TAG}"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git checkout -b build-nightly "refs/tags/${UPSTREAM_TAG}"
+          for branch in $PATCH_BRANCHES; do
+            git fetch --no-tags --depth=30 origin "refs/heads/${branch}:refs/remotes/origin/${branch}"
+          done
+          for sha in $PATCH_COMMITS; do
+            echo "Applying patch commit ${sha}..."
+            if ! git cherry-pick -x "$sha"; then
+              git cherry-pick --abort || true
+              echo "::error::Cherry-pick conflict on ${sha} against ${UPSTREAM_TAG}. Aborting."
+              exit 1
+            fi
+          done
+          git log -n 10 --oneline
+
+      - name: Setup CI dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Build unsigned Windows x64 NSIS
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          GITHUB_REPOSITORY: ""
+          T3CODE_DESKTOP_UPDATE_REPOSITORY: ""
+          T3CODE_FORK_UPDATE_REPO: ${{ github.repository }}
+          T3CODE_FORK_RELEASE_TAG: ${{ needs.check.outputs.fork_tag }}
+        run: vp run dist:desktop:win:x64
+
+      - name: Upload Windows x64 NSIS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: t3code-win-x64
+          path: release/*.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish pre-release
+    needs: [check, build-mac-arm64, build-win-x64]
+    if: >-
+      !cancelled() &&
+      needs.check.outputs.should_build == 'true' &&
+      (needs.build-mac-arm64.result == 'success' || needs.build-win-x64.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download macOS arm64 artifact
+        if: needs.build-mac-arm64.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: t3code-mac-arm64
+          path: dist
+
+      - name: Download Windows x64 artifact
+        if: needs.build-win-x64.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: t3code-win-x64
+          path: dist
 
       - name: Prepare checksums and publish pre-release
         env:
           GH_TOKEN: ${{ github.token }}
           UPSTREAM_TAG: ${{ needs.check.outputs.upstream_tag }}
           FORK_TAG: ${{ needs.check.outputs.fork_tag }}
+          MAC_RESULT: ${{ needs.build-mac-arm64.result }}
+          WIN_RESULT: ${{ needs.build-win-x64.result }}
         run: |
           set -euo pipefail
-          dmg_files=(release/*.dmg)
-          if [ "${#dmg_files[@]}" -eq 0 ] || [ ! -f "${dmg_files[0]}" ]; then
-            echo "::error::No DMG produced under release/"
+          shopt -s nullglob
+          assets=(dist/*.dmg dist/*.exe)
+          if [ "${#assets[@]}" -eq 0 ]; then
+            echo "::error::No installer artifacts found in dist/"
             exit 1
           fi
-          (cd release && shasum -a 256 *.dmg > SHA256SUMS.txt)
-          cat release/SHA256SUMS.txt
+          : > dist/SHA256SUMS.txt
+          (
+            cd dist
+            for f in "${assets[@]}"; do
+              sha256sum "$(basename "$f")" >> SHA256SUMS.txt
+            done
+          )
+          cat dist/SHA256SUMS.txt
           notes_file="$(mktemp)"
           cat > "$notes_file" <<EOF
           **Unofficial fork build** — not affiliated with or endorsed by T3 Tools, Inc.
 
           - Upstream baseline tag: \`${UPSTREAM_REPO}@${UPSTREAM_TAG}\`
           - Applied fork commits: \`${PATCH_COMMITS}\`
-          - Signing: **unsigned & unnotarized** macOS arm64 DMG (built for local testing via \`update-t3code-fork.sh\`).
-          - Does not overwrite \`/Applications/T3 Code (Nightly).app\`, but shares bundle ID \`com.t3tools.t3code\` and \`~/.t3\` data — quit Nightly before opening.
+          - macOS arm64 DMG: **${MAC_RESULT}**
+          - Windows x64 NSIS: **${WIN_RESULT}**
+          - Signing: **unsigned & unnotarized** (macOS: \`T3 Code (Beta).app\`, updated in-app or via \`update-t3code-fork.sh\`; Windows: NSIS \`.exe\`).
+          - Shares bundle ID \`com.t3tools.t3code\` and \`~/.t3\` data with Nightly — quit Nightly before opening.
 
           SHA-256:
           \`\`\`
-          $(cat release/SHA256SUMS.txt)
+          $(cat dist/SHA256SUMS.txt)
           \`\`\`
           EOF
-          # Remove leading indentation from heredoc lines cleanly
-          sed -i '' 's/^          //' "$notes_file"
-          gh release create "$FORK_TAG" "${dmg_files[@]}" release/SHA256SUMS.txt \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --prerelease \
-            --title "T3 Code Unofficial (Codeup) ${UPSTREAM_TAG}" \
-            --notes-file "$notes_file"
+          sed -i 's/^          //' "$notes_file"
+          if gh release view "$FORK_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Updating existing pre-release ${FORK_TAG}..."
+            gh release upload "$FORK_TAG" "${assets[@]}" dist/SHA256SUMS.txt \
+              --repo "$GITHUB_REPOSITORY" \
+              --clobber
+            gh release edit "$FORK_TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --prerelease \
+              --title "T3 Code Unofficial (Codeup) ${UPSTREAM_TAG}" \
+              --notes-file "$notes_file"
+          else
+            gh release create "$FORK_TAG" "${assets[@]}" dist/SHA256SUMS.txt \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --prerelease \
+              --title "T3 Code Unofficial (Codeup) ${UPSTREAM_TAG}" \
+              --notes-file "$notes_file"
+          fi
           rm -f "$notes_file"
