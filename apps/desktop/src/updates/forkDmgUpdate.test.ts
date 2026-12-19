@@ -4,10 +4,14 @@ import {
   expectedSha256ForFile,
   forkDmgInstallHelperArgs,
   forkUpdateTargetRejection,
+  forkWindowsNsisInstallDirectory,
+  forkWindowsNsisInstallerArgs,
+  forkWindowsUpdateTargetRejection,
   isAllowedForkUpdateUrl,
   parseSha256Sums,
   resolveForkUpdateBuildConfig,
   selectForkDmgOffer,
+  selectForkUpdateOffer,
   sha256Matches,
   type ForkGithubRelease,
 } from "./forkDmgUpdate.ts";
@@ -161,6 +165,166 @@ describe("fork update target guard", () => {
         bundlePath: "/Applications/T3 Code (Beta).app",
       }),
     ).toMatch(/not writable/);
+  });
+});
+
+describe("fork Windows NSIS update selection", () => {
+  const exe = "T3-Code-0.1.18-nightly.20261220.7000-x64.exe";
+  const windowsRelease = (
+    tagName: string,
+    extras: Partial<ForkGithubRelease> & { readonly assets?: ForkGithubRelease["assets"] } = {},
+  ): ForkGithubRelease => ({
+    tagName,
+    prerelease: true,
+    draft: false,
+    body: "notes",
+    assets: extras.assets ?? [
+      {
+        name: exe,
+        browserDownloadUrl: `https://github.com/qinyu/t3code/releases/download/${tagName}/${exe}`,
+      },
+      {
+        name: "SHA256SUMS.txt",
+        browserDownloadUrl: `https://github.com/qinyu/t3code/releases/download/${tagName}/SHA256SUMS.txt`,
+      },
+    ],
+    ...extras,
+  });
+
+  it("picks the newest *-codeup prerelease that ships a Windows x64 NSIS exe", () => {
+    const offer = selectForkUpdateOffer(
+      [
+        windowsRelease("v0.1.18-nightly.20261219.6500", {
+          assets: [
+            {
+              name: "T3-Code-0.1.18-nightly.20261219.6500-arm64.exe",
+              browserDownloadUrl: "https://github.com/qinyu/t3code/releases/download/x/arm64.exe",
+            },
+            {
+              name: "SHA256SUMS.txt",
+              browserDownloadUrl:
+                "https://github.com/qinyu/t3code/releases/download/x/SHA256SUMS.txt",
+            },
+          ],
+        }),
+        windowsRelease("v0.1.18-nightly.20261220.7000-codeup"),
+        release("v0.1.18-nightly.20261221.8000-codeup"),
+      ],
+      "0.1.18-nightly.20261219.6465",
+      "win32",
+      "x64",
+    );
+    expect(offer?.tagName).toBe("v0.1.18-nightly.20261220.7000-codeup");
+    expect(offer?.assetName).toBe(exe);
+  });
+
+  it("ignores arm64 installers, non-HTTPS assets, and releases without SHA256SUMS", () => {
+    expect(
+      selectForkUpdateOffer(
+        [
+          windowsRelease("v0.1.18-nightly.20261220.7000-codeup", {
+            assets: [
+              {
+                name: exe,
+                browserDownloadUrl: `http://github.com/qinyu/t3code/releases/download/t/${exe}`,
+              },
+              {
+                name: "SHA256SUMS.txt",
+                browserDownloadUrl:
+                  "https://github.com/qinyu/t3code/releases/download/t/SHA256SUMS.txt",
+              },
+            ],
+          }),
+        ],
+        "0.1.18-nightly.20261219.6465",
+        "win32",
+        "x64",
+      ),
+    ).toBeNull();
+    expect(
+      selectForkUpdateOffer(
+        [
+          windowsRelease("v0.1.18-nightly.20261220.7000-codeup", {
+            assets: [
+              {
+                name: exe,
+                browserDownloadUrl: `https://github.com/qinyu/t3code/releases/download/t/${exe}`,
+              },
+            ],
+          }),
+        ],
+        "0.1.18-nightly.20261219.6465",
+        "win32",
+        "x64",
+      ),
+    ).toBeNull();
+  });
+});
+
+describe("SHA256SUMS.txt Windows package", () => {
+  it("rejects a missing or mismatched Windows installer hash", () => {
+    const exe = "T3-Code-0.1.18-nightly.20261220.7000-x64.exe";
+    const parsed = parseSha256Sums(`${hash}  ${dmg}\n`);
+    expect(parsed).not.toBeNull();
+    expect(expectedSha256ForFile(parsed!, exe)).toBeNull();
+    expect(sha256Matches(hash, "c".repeat(64))).toBe(false);
+  });
+});
+
+describe("fork Windows update target guard", () => {
+  const packaged = {
+    isPackaged: true,
+    isDevelopment: false,
+    installDirWritable: true,
+  };
+
+  it("allows only a writable packaged T3 Code (Beta) install", () => {
+    expect(
+      forkWindowsUpdateTargetRejection({
+        ...packaged,
+        executablePath:
+          "C:\\Users\\me\\AppData\\Local\\Programs\\T3 Code (Beta)\\T3 Code (Beta).exe",
+      }),
+    ).toBeNull();
+  });
+
+  it("refuses Nightly, official T3 Code, and development paths", () => {
+    expect(
+      forkWindowsUpdateTargetRejection({
+        ...packaged,
+        executablePath:
+          "C:\\Users\\me\\AppData\\Local\\Programs\\T3 Code (Nightly)\\T3 Code (Nightly).exe",
+      }),
+    ).toMatch(/Nightly/);
+    expect(
+      forkWindowsUpdateTargetRejection({
+        ...packaged,
+        executablePath: "C:\\Users\\me\\AppData\\Local\\Programs\\T3 Code\\T3 Code.exe",
+      }),
+    ).toMatch(/Beta/);
+    expect(
+      forkWindowsUpdateTargetRejection({
+        ...packaged,
+        isDevelopment: true,
+        executablePath:
+          "C:\\Users\\me\\AppData\\Local\\Programs\\T3 Code (Beta)\\T3 Code (Beta).exe",
+      }),
+    ).toMatch(/packaged/);
+  });
+});
+
+describe("Windows NSIS argv", () => {
+  it("passes --updated, /S, --force-run, and /D as separate arguments", () => {
+    const installDirectory = "C:\\Users\\me\\AppData\\Local\\Programs\\T3 Code (Beta)";
+    expect(forkWindowsNsisInstallDirectory(`${installDirectory}\\T3 Code (Beta).exe`)).toBe(
+      installDirectory,
+    );
+    expect(forkWindowsNsisInstallerArgs(installDirectory)).toEqual([
+      "--updated",
+      "/S",
+      "--force-run",
+      `/D=${installDirectory}`,
+    ]);
   });
 });
 

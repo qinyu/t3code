@@ -30,11 +30,14 @@ export interface ForkGithubRelease {
 export interface ForkDmgOffer {
   readonly tagName: string;
   readonly version: string;
-  readonly dmgName: string;
-  readonly dmgUrl: string;
+  readonly assetName: string;
+  readonly assetUrl: string;
   readonly sumsUrl: string;
   readonly releaseNotes: string;
 }
+
+const FORK_UPDATE_WINDOWS_PRODUCT = "T3 Code (Beta)";
+const FORK_UPDATE_WINDOWS_EXE = "T3 Code (Beta).exe";
 
 export function resolveForkUpdateBuildConfig(
   repoValue: string | undefined,
@@ -90,6 +93,38 @@ function isArm64DmgName(name: string): boolean {
   return lower.endsWith(".dmg") && (lower.includes("arm64") || lower.includes("aarch64"));
 }
 
+function isWindowsX64NsisName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return (
+    lower.endsWith(".exe") &&
+    !lower.endsWith(".exe.blockmap") &&
+    lower.includes("x64") &&
+    !lower.includes("arm64") &&
+    !lower.includes("aarch64")
+  );
+}
+
+export function forkUpdatesSupportedOn(platform: string, arch: string): boolean {
+  if (platform === "darwin") return arch === "arm64";
+  if (platform === "win32") return arch === "x64";
+  return false;
+}
+
+function forkUpdateAssetMatches(name: string, platform: string, arch: string): boolean {
+  if (platform === "darwin" && arch === "arm64") return isArm64DmgName(name);
+  if (platform === "win32" && arch === "x64") return isWindowsX64NsisName(name);
+  return false;
+}
+
+function pathFileName(filePath: string): string {
+  return filePath.replace(/\\/gu, "/").split("/").filter(Boolean).at(-1) ?? "";
+}
+
+function pathParentName(filePath: string): string {
+  const parts = filePath.replace(/\\/gu, "/").split("/").filter(Boolean);
+  return parts.at(-2) ?? "";
+}
+
 export function parseSha256Sums(text: string): ReadonlyMap<string, string> | null {
   const sums = new Map<string, string>();
   for (const rawLine of text.split(/\r?\n/u)) {
@@ -119,18 +154,23 @@ export function sha256Matches(expected: string, actual: string): boolean {
   );
 }
 
-export function selectForkDmgOffer(
+export function selectForkUpdateOffer(
   releases: ReadonlyArray<ForkGithubRelease>,
   currentVersion: string,
+  platform: string,
+  arch: string,
 ): ForkDmgOffer | null {
+  if (!forkUpdatesSupportedOn(platform, arch)) return null;
   let selected: ForkDmgOffer | null = null;
   for (const release of releases) {
     if (release.draft || !release.prerelease || !isForkCodeupTag(release.tagName)) continue;
-    const dmg = release.assets.find((asset) => isArm64DmgName(asset.name));
-    const sums = release.assets.find((asset) => asset.name === FORK_UPDATE_SHA256SUMS_NAME);
-    if (!dmg || !sums) continue;
+    const asset = release.assets.find((entry) =>
+      forkUpdateAssetMatches(entry.name, platform, arch),
+    );
+    const sums = release.assets.find((entry) => entry.name === FORK_UPDATE_SHA256SUMS_NAME);
+    if (!asset || !sums) continue;
     if (
-      !isAllowedForkUpdateUrl(dmg.browserDownloadUrl) ||
+      !isAllowedForkUpdateUrl(asset.browserDownloadUrl) ||
       !isAllowedForkUpdateUrl(sums.browserDownloadUrl)
     ) {
       continue;
@@ -141,14 +181,21 @@ export function selectForkDmgOffer(
       selected = {
         tagName: release.tagName,
         version,
-        dmgName: dmg.name,
-        dmgUrl: dmg.browserDownloadUrl,
+        assetName: asset.name,
+        assetUrl: asset.browserDownloadUrl,
         sumsUrl: sums.browserDownloadUrl,
         releaseNotes: release.body,
       };
     }
   }
   return selected;
+}
+
+export function selectForkDmgOffer(
+  releases: ReadonlyArray<ForkGithubRelease>,
+  currentVersion: string,
+): ForkDmgOffer | null {
+  return selectForkUpdateOffer(releases, currentVersion, "darwin", "arm64");
 }
 
 export function resolveMacAppBundlePath(executablePath: string): string | null {
@@ -183,6 +230,55 @@ export function forkUpdateTargetRejection(input: {
     return "The current app location is not writable.";
   }
   return null;
+}
+
+export function forkWindowsUpdateTargetRejection(input: {
+  readonly executablePath: string;
+  readonly isPackaged: boolean;
+  readonly isDevelopment: boolean;
+  readonly installDirWritable: boolean;
+}): string | null {
+  if (!input.isPackaged || input.isDevelopment) {
+    return "Fork updates can only replace a packaged T3 Code (Beta) install.";
+  }
+  const executablePath = input.executablePath.replace(/[\\/]+$/u, "");
+  const normalized = executablePath.replace(/\\/gu, "/");
+  if (
+    normalized.includes("/T3 Code (Nightly)/") ||
+    pathFileName(executablePath) === "T3 Code (Nightly).exe" ||
+    pathParentName(executablePath) === "T3 Code (Nightly)"
+  ) {
+    return "Fork updates refuse to modify T3 Code (Nightly).";
+  }
+  if (
+    pathFileName(executablePath) !== FORK_UPDATE_WINDOWS_EXE ||
+    pathParentName(executablePath) !== FORK_UPDATE_WINDOWS_PRODUCT
+  ) {
+    return "Fork updates can only replace a T3 Code (Beta) Windows install.";
+  }
+  if (
+    normalized.includes("/apps/desktop/") ||
+    normalized.includes("/node_modules/") ||
+    normalized.includes("/dist-electron/")
+  ) {
+    return "Fork updates refuse to replace a development app path.";
+  }
+  if (!input.installDirWritable) {
+    return "The current app location is not writable.";
+  }
+  return null;
+}
+
+export function forkWindowsNsisInstallDirectory(executablePath: string): string {
+  const trimmed = executablePath.replace(/[\\/]+$/u, "");
+  const separator = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  return separator === -1 ? trimmed : trimmed.slice(0, separator);
+}
+
+// Matches electron-updater NsisUpdater.doInstall: --updated, silent /S, --force-run.
+// /D= must stay last so NSIS upgrades the current Beta directory instead of a Nightly install.
+export function forkWindowsNsisInstallerArgs(installDirectory: string): readonly string[] {
+  return ["--updated", "/S", "--force-run", `/D=${installDirectory}`];
 }
 
 export function forkDmgInstallHelperArgs(input: {

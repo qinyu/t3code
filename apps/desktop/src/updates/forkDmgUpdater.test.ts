@@ -18,8 +18,8 @@ const dmgHash = NodeCrypto.createHash("sha256").update(dmgBytes).digest("hex");
 const offer = {
   tagName: "v0.1.18-nightly.20261220.7000-codeup",
   version: "0.1.18-nightly.20261220.7000",
-  dmgName,
-  dmgUrl: "https://github.com/qinyu/t3code/releases/download/t/T3-Code-arm64.dmg",
+  assetName: dmgName,
+  assetUrl: "https://github.com/qinyu/t3code/releases/download/t/T3-Code-arm64.dmg",
   sumsUrl: "https://github.com/qinyu/t3code/releases/download/t/SHA256SUMS.txt",
   releaseNotes: "",
 };
@@ -65,6 +65,47 @@ describe("fork DMG download verification", () => {
       name.startsWith("t3code-fork-update-"),
     );
     expect(leftovers).toHaveLength(1);
+    await NodeFSP.rm(tempRoot, { recursive: true, force: true });
+  });
+});
+
+describe("fork Windows NSIS download verification", () => {
+  it("rejects a missing sums line or hash mismatch and deletes the temp dir", async () => {
+    const exeName = "T3-Code-x64.exe";
+    const exeBytes = Buffer.from("fork-nsis-bytes");
+    const windowsOffer = {
+      ...offer,
+      assetName: exeName,
+      assetUrl: "https://github.com/qinyu/t3code/releases/download/t/T3-Code-x64.exe",
+    };
+    const tempRoot = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "fork-nsis-test-"));
+
+    await expect(
+      downloadForkDmgUpdate({
+        offer: windowsOffer,
+        tempRoot,
+        fetch: async (url) =>
+          url.endsWith("SHA256SUMS.txt")
+            ? new Response(`${"b".repeat(64)}  ${exeName}\n`, { status: 200 })
+            : new Response(exeBytes, { status: 200 }),
+      }),
+    ).rejects.toThrow(/SHA-256/);
+
+    await expect(
+      downloadForkDmgUpdate({
+        offer: windowsOffer,
+        tempRoot,
+        fetch: async (url) =>
+          url.endsWith("SHA256SUMS.txt")
+            ? new Response(`${"a".repeat(64)}  other.exe\n`, { status: 200 })
+            : new Response(exeBytes, { status: 200 }),
+      }),
+    ).rejects.toThrow(/no entry/);
+
+    const leftovers = (await NodeFSP.readdir(tempRoot)).filter((name) =>
+      name.startsWith("t3code-fork-update-"),
+    );
+    expect(leftovers).toHaveLength(0);
     await NodeFSP.rm(tempRoot, { recursive: true, force: true });
   });
 });

@@ -49,10 +49,11 @@ import {
   downloadForkDmgUpdate,
   forkUpdateTempRoot,
   installForkDmgUpdate,
+  installForkWindowsNsisUpdate,
   quitAfterForkInstall,
   readForkUpdateBuildConfig,
 } from "./forkDmgUpdater.ts";
-import type { ForkDmgOffer } from "./forkDmgUpdate.ts";
+import { forkUpdatesSupportedOn, type ForkDmgOffer } from "./forkDmgUpdate.ts";
 import {
   normalizeDesktopUpdateReleaseNotes,
   releaseNotesOfOfferedVersion,
@@ -535,8 +536,7 @@ export const make = Effect.gen(function* () {
     Option.isNone(appUpdateYmlConfig) &&
     !mockUpdates &&
     policy.feedUrl === undefined &&
-    environment.platform === "darwin" &&
-    environment.runtimeInfo.appArch === "arm64";
+    forkUpdatesSupportedOn(environment.platform, environment.runtimeInfo.appArch);
   // AUR also unpacks AppImages. Leave system-owned copies to their package manager.
   const userId = yield* HostProcess.UserId;
   const manualInstall =
@@ -728,6 +728,8 @@ export const make = Effect.gen(function* () {
             checkForkDmgUpdate({
               config: forkUpdateConfig,
               currentVersion: environment.appVersion,
+              platform: environment.platform,
+              arch: environment.runtimeInfo.appArch,
             }),
           catch: (cause) => new DesktopForkUpdateError({ operation: "check", cause }),
         }).pipe(
@@ -909,6 +911,8 @@ export const make = Effect.gen(function* () {
               checkForkDmgUpdate({
                 config: forkUpdateConfig,
                 currentVersion: environment.appVersion,
+                platform: environment.platform,
+                arch: environment.runtimeInfo.appArch,
               }),
             catch: (cause) => new DesktopForkUpdateError({ operation: "check", cause }),
           }).pipe(
@@ -1329,13 +1333,20 @@ export const make = Effect.gen(function* () {
             }
             const installed = yield* Effect.tryPromise({
               try: () =>
-                installForkDmgUpdate({
-                  dmgPath: downloaded.value,
-                  executablePath: process.execPath,
-                  isPackaged: environment.isPackaged,
-                  isDevelopment: environment.isDevelopment,
-                  tempRoot: forkUpdateTempRoot(),
-                }),
+                environment.platform === "win32"
+                  ? installForkWindowsNsisUpdate({
+                      installerPath: downloaded.value,
+                      executablePath: process.execPath,
+                      isPackaged: environment.isPackaged,
+                      isDevelopment: environment.isDevelopment,
+                    })
+                  : installForkDmgUpdate({
+                      dmgPath: downloaded.value,
+                      executablePath: process.execPath,
+                      isPackaged: environment.isPackaged,
+                      isDevelopment: environment.isDevelopment,
+                      tempRoot: forkUpdateTempRoot(),
+                    }),
               catch: (cause) => new DesktopForkUpdateError({ operation: "install", cause }),
             }).pipe(
               Effect.as(true),

@@ -14,11 +14,14 @@ import {
   FORK_UPDATE_SHA256SUMS_NAME,
   forkDmgInstallHelperArgs,
   forkUpdateTargetRejection,
+  forkWindowsNsisInstallDirectory,
+  forkWindowsNsisInstallerArgs,
+  forkWindowsUpdateTargetRejection,
   isAllowedForkUpdateUrl,
   parseSha256Sums,
   resolveForkUpdateBuildConfig,
   resolveMacAppBundlePath,
-  selectForkDmgOffer,
+  selectForkUpdateOffer,
   sha256Matches,
   type ForkDmgOffer,
   type ForkGithubRelease,
@@ -90,6 +93,8 @@ function parseGithubReleases(payload: unknown): ForkGithubRelease[] {
 export async function checkForkDmgUpdate(input: {
   readonly config: ForkUpdateBuildConfig;
   readonly currentVersion: string;
+  readonly platform: string;
+  readonly arch: string;
   readonly fetch?: ForkUpdateFetch;
 }): Promise<ForkDmgOffer | null> {
   const fetchImpl = input.fetch ?? electronForkFetch;
@@ -100,7 +105,12 @@ export async function checkForkDmgUpdate(input: {
   if (!response.ok) {
     throw new Error(`GitHub update check failed (${response.status}).`);
   }
-  return selectForkDmgOffer(parseGithubReleases(await response.json()), input.currentVersion);
+  return selectForkUpdateOffer(
+    parseGithubReleases(await response.json()),
+    input.currentVersion,
+    input.platform,
+    input.arch,
+  );
 }
 
 async function downloadToFile(input: {
@@ -150,7 +160,7 @@ export async function downloadForkDmgUpdate(input: {
   const fetchImpl = input.fetch ?? electronForkFetch;
   const directory = await NodeFSP.mkdtemp(NodePath.join(input.tempRoot, "t3code-fork-update-"));
   const sumsPath = NodePath.join(directory, FORK_UPDATE_SHA256SUMS_NAME);
-  const dmgPath = NodePath.join(directory, input.offer.dmgName);
+  const dmgPath = NodePath.join(directory, input.offer.assetName);
   try {
     const sumsResponse = await fetchImpl(input.offer.sumsUrl);
     if (!sumsResponse.ok) throw new Error("SHA256SUMS.txt is missing.");
@@ -158,16 +168,16 @@ export async function downloadForkDmgUpdate(input: {
     await NodeFSP.writeFile(sumsPath, sumsText);
     const sums = parseSha256Sums(sumsText);
     if (sums === null) throw new Error("SHA256SUMS.txt is malformed.");
-    const expected = expectedSha256ForFile(sums, input.offer.dmgName);
-    if (expected === null) throw new Error("SHA256SUMS.txt has no entry for the arm64 DMG.");
+    const expected = expectedSha256ForFile(sums, input.offer.assetName);
+    if (expected === null) throw new Error("SHA256SUMS.txt has no entry for the update package.");
     const actual = await downloadToFile({
-      url: input.offer.dmgUrl,
+      url: input.offer.assetUrl,
       destination: dmgPath,
       fetch: fetchImpl,
       ...(input.onProgress === undefined ? {} : { onProgress: input.onProgress }),
     });
     if (!sha256Matches(expected, actual)) {
-      throw new Error("The downloaded DMG failed SHA-256 verification.");
+      throw new Error("The downloaded update package failed SHA-256 verification.");
     }
     return { directory, dmgPath };
   } catch (error) {
@@ -228,6 +238,41 @@ export async function installForkDmgUpdate(input: {
       }),
     ],
     { detached: true, stdio: "ignore" },
+  );
+  child.unref();
+}
+
+export async function installForkWindowsNsisUpdate(input: {
+  readonly installerPath: string;
+  readonly executablePath: string;
+  readonly isPackaged: boolean;
+  readonly isDevelopment: boolean;
+}): Promise<void> {
+  let installDirWritable = false;
+  const installDirectory = forkWindowsNsisInstallDirectory(input.executablePath);
+  try {
+    NodeFS.accessSync(installDirectory, NodeFS.constants.W_OK);
+    installDirWritable = true;
+  } catch {
+    installDirWritable = false;
+  }
+  const rejection = forkWindowsUpdateTargetRejection({
+    executablePath: input.executablePath,
+    isPackaged: input.isPackaged,
+    isDevelopment: input.isDevelopment,
+    installDirWritable,
+  });
+  if (rejection !== null) throw new Error(rejection);
+  if (
+    !input.installerPath.toLowerCase().endsWith(".exe") ||
+    !NodeFS.existsSync(input.installerPath)
+  ) {
+    throw new Error("Fork updates can only launch a Windows NSIS installer.");
+  }
+  const child = NodeChildProcess.spawn(
+    input.installerPath,
+    [...forkWindowsNsisInstallerArgs(installDirectory)],
+    { detached: true, stdio: "ignore", windowsHide: true },
   );
   child.unref();
 }
