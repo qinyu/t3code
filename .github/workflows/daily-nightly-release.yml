@@ -119,6 +119,8 @@ jobs:
       - name: Build unsigned arm64 DMG
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          GITHUB_REPOSITORY: ""
+          T3CODE_DESKTOP_UPDATE_REPOSITORY: ""
         run: vp run dist:desktop:dmg:arm64
 
       - name: Prepare checksums and publish pre-release
