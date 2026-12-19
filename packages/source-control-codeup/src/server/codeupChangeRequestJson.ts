@@ -784,24 +784,8 @@ export function codeupMergeMessage(input: {
   return reviewed.length === 0 ? message : `${message}\nReviewed-by: ${reviewed.join(", ")}`;
 }
 
-export function mapMergeType(
-  method: "merge" | "squash" | "rebase" | "fast-forward" | undefined,
-  supportMergeFastForwardOnly?: boolean,
-): string {
-  if (supportMergeFastForwardOnly === true || method === "fast-forward") return "ff-only";
-  switch (method) {
-    case "squash":
-      return "squash";
-    case "rebase":
-      return "rebase";
-    case "merge":
-    case undefined:
-      return "no-fast-forward";
-    default: {
-      const _exhaustive: never = method;
-      return _exhaustive;
-    }
-  }
+export function mapMergeType(): "no-fast-forward" {
+  return "no-fast-forward";
 }
 
 export function mapReviewVerdict(

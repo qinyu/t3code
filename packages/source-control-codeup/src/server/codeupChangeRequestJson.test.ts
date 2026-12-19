@@ -241,12 +241,8 @@ describe("codeupChangeRequestJson", () => {
     ).toBe("Merge !7 (feature -> master) via T3 Code\nReviewed-by: Bob");
   });
 
-  it("maps merge methods, preferring ff-only when the repository requires it", () => {
-    expect(mapMergeType("merge")).toBe("no-fast-forward");
-    expect(mapMergeType("squash")).toBe("squash");
-    expect(mapMergeType("rebase")).toBe("rebase");
-    expect(mapMergeType("merge", true)).toBe("ff-only");
-    expect(mapMergeType("fast-forward")).toBe("ff-only");
+  it("maps every Codeup merge onto no-fast-forward", () => {
+    expect(mapMergeType()).toBe("no-fast-forward");
   });
 
   it("maps review verdicts onto Codeup opinion statuses", () => {

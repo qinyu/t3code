@@ -791,8 +791,8 @@ export function ThreadDetailsPrRow({
                 )}?`}
               </AlertDialogTitle>
               <AlertDialogDescription>
-                {codeup && selectedMergeMethod === "merge"
-                  ? gt`This keeps a merge commit (no-fast-forward) and deletes the source branch when it is unprotected.`
+                {codeup
+                  ? gt`This keeps a merge commit (no-fast-forward) and deletes the source branch when that branch can be deleted.`
                   : gt`This merges #${{ number }} using ${select(
                       { method: mergeMethodKey },
                       {
@@ -814,7 +814,7 @@ export function ThreadDetailsPrRow({
                 disabled={actionPending}
                 onClick={() => {
                   setConfirmingMerge(false);
-                  void perform("merge", selectedMergeMethod);
+                  void perform("merge", codeup ? "merge" : selectedMergeMethod);
                 }}
               >
                 <T context="verb, merges a pull request">Merge</T>

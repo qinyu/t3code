@@ -570,6 +570,7 @@ describe("CodeupPullRequestProvider", () => {
   it.effect("merges with no-fast-forward and reviews with PASS", () => {
     const server = fakeCodeup({
       [`GET ${central(changePath)}`]: detail,
+      [`GET ${central(repoPath)}/protectedBranches`]: [],
       [`POST ${central(changePath)}/merge`]: { result: true },
       [`GET ${central(changePath)}/diffs/patches`]: patchSets,
       [`POST ${central(changePath)}/comments`]: { result: true },
@@ -577,7 +578,7 @@ describe("CodeupPullRequestProvider", () => {
     });
     return Effect.gen(function* () {
       const provider = yield* CodeupPullRequestProvider.make;
-      yield* provider.runAction({ ...target, action: "merge", mergeMethod: "merge" });
+      yield* provider.runAction({ ...target, action: "merge", mergeMethod: "rebase" });
       yield* provider.submitReview({
         ...target,
         verdict: "approve",
@@ -594,8 +595,10 @@ describe("CodeupPullRequestProvider", () => {
       assert.deepStrictEqual(merge?.body, {
         mergeType: "no-fast-forward",
         mergeMessage: "Merge !7 (feature -> master) via T3 Code\nReviewed-by: Bob",
-        removeSourceBranch: false,
+        removeSourceBranch: true,
       });
+      assert.notInclude(JSON.stringify(merge?.body), "rebase");
+      assert.notInclude(JSON.stringify(merge?.body), "ff-only");
       const review = server.sent.find((request) => request.path.endsWith("/review"));
       assert.deepStrictEqual(review?.body, {
         reviewOpinion: "PASS",

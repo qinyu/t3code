@@ -75,14 +75,13 @@ import {
   requirementRuleItems,
   sourceBranchProtected,
   sourcePatchBizId,
-  supportMergeFastForwardOnly,
 } from "./codeupChangeRequestJson.ts";
 
 const CAPABILITIES: PullRequestCapabilities = {
   diff: true,
   comment: true,
   actions: [...definition.changeRequestActions],
-  mergeMethods: ["merge", "squash", "rebase", "fast-forward"],
+  mergeMethods: ["merge"],
   search: true,
   reactions: false,
   mentions: false,
@@ -615,7 +614,6 @@ export const make = Effect.gen(function* () {
           ).pipe(
             Effect.map(([checks, compare]): ProviderChangeRequestDetail => {
               const change = toChangeRequest(input.host, input.repository, detail);
-              const ffOnly = supportMergeFastForwardOnly(detail) === true;
               const stats = compareDiffStat(compare);
               const headSha = changeRequestHeadSha(
                 detail,
@@ -645,9 +643,9 @@ export const make = Effect.gen(function* () {
                 checksState,
                 mergeCapabilities: {
                   merge: mergeReady,
-                  squash: mergeReady && !ffOnly,
-                  rebase: mergeReady && !ffOnly,
-                  "fast-forward": mergeReady,
+                  squash: false,
+                  rebase: false,
+                  "fast-forward": false,
                 },
                 viewerPermissions: codeupViewerPermissions(
                   repositoryAllowsWrite(repository.accessLevel),
@@ -767,7 +765,7 @@ export const make = Effect.gen(function* () {
             removeSourceBranch = rules !== null && !sourceBranchProtected(rules, sourceBranch);
           }
           mergeBody = {
-            mergeType: mapMergeType(input.mergeMethod, supportMergeFastForwardOnly(detail)),
+            mergeType: mapMergeType(),
             mergeMessage: codeupMergeMessage({
               localId: input.number,
               sourceBranch,

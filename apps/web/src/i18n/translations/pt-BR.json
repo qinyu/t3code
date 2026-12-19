@@ -23796,7 +23796,7 @@
   "d474542c17ada902": "Adicionar substituição",
   "8077d6efcae6cf94": "Carregando issues",
   "bfbe6ab62933b0c3": "Approve this merge request",
-  "4bd6520ed23381dd": "This keeps a merge commit (no-fast-forward) and deletes the source branch when it is unprotected.",
+  "23344162b2030563": "This keeps a merge commit (no-fast-forward) and deletes the source branch when that branch can be deleted.",
   "e1609479ef833e4e": "Conflicts",
   "70450f976f95d20f": "Not ready",
   "d86e0aa93bd34c71": "Approve this merge request?",
