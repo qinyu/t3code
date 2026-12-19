@@ -25,7 +25,7 @@
 - `49d1b66a6526b2a529ec0b25860fbd4c036d1635` `fix(codeup): settle merges, infer org id, and slim the MR sidebar`
 - `5ffa2511c455efff6e44a9f79cc2d752133ba86b` `docs(codeup): record live-fix commit SHA in the cloud summary`
 
-- `f4db825c3111d1636937d6b6f874afd17997e321` `fix(web): translate Codeup settings and link PAT and org ID`
+- `901ac6f075f5c87773e59fcddec6497f24f0954b` `fix(web): translate Codeup settings and link PAT and org ID`
 
 ## 限制
 
