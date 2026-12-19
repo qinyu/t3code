@@ -18,7 +18,9 @@
 
 ## 提交
 
-基线仍是 `1a0afab2d11546facdb8ba8976898a637c5feaf8`。新增提交 SHA 以推送后的 `git log` 为准，并回传到任务线程。
+基线仍是 `1a0afab2d11546facdb8ba8976898a637c5feaf8`。
+
+- `49d1b66a6526b2a529ec0b25860fbd4c036d1635` `fix(codeup): settle merges, infer org id, and slim the MR sidebar`
 
 ## 限制
 
