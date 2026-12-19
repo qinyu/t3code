@@ -1,5 +1,6 @@
 export const DEFAULT_WEB_HOST = "codeup.aliyun.com";
 export const DEFAULT_API_BASE_URL = "https://openapi-rdc.aliyuncs.com";
+const CENTRAL_ORGANIZATION_ID = /^[0-9a-f]{24}$/iu;
 
 export interface CodeupHostConfig {
   readonly webHost: string;
@@ -92,6 +93,19 @@ export function parseCodeupRemote(
 
 export function encodeRepositoryId(repository: string): string {
   return encodeURIComponent(repository);
+}
+
+/** Configured organization IDs win. Central hosts otherwise take a 24-hex path prefix. */
+export function resolveCodeupOrganizationId(input: {
+  readonly host: string;
+  readonly configuredOrganizationId: string | null | undefined;
+  readonly repository?: string | null | undefined;
+}): string | null {
+  const configured = input.configuredOrganizationId?.trim() || null;
+  if (configured !== null) return configured;
+  if (normalizeWebHost(input.host) !== DEFAULT_WEB_HOST) return null;
+  const first = input.repository?.split("/").find((segment) => segment !== "");
+  return first !== undefined && CENTRAL_ORGANIZATION_ID.test(first) ? first : null;
 }
 
 // Null or empty organizationId selects Region edition paths.

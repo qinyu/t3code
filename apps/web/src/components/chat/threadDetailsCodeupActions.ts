@@ -4,16 +4,6 @@ export function isCodeupPullRequest(provider: string | null | undefined): boolea
   return provider === "codeup";
 }
 
-export function codeupReportUrl(
-  checks: ReadonlyArray<{ readonly url?: string | null }>,
-): string | null {
-  for (const check of checks) {
-    const url = check.url?.trim() ?? "";
-    if (url.startsWith("https://") || url.startsWith("http://")) return url;
-  }
-  return null;
-}
-
 export function codeupCanApprove(detail: {
   readonly state: string;
   readonly isDraft: boolean;
@@ -26,6 +16,35 @@ export function codeupCanApprove(detail: {
     detail.capabilities.review.verdicts.includes("approve") &&
     detail.viewerPermissions.verdicts.includes("approve")
   );
+}
+
+export function codeupNeedsLiveRefresh(detail: {
+  readonly state: string;
+  readonly reviewDecision?: string | null | undefined;
+  readonly checksState?: string | null | undefined;
+  readonly checks: ReadonlyArray<{ readonly status: string }>;
+}): boolean {
+  if (detail.state !== "open") return false;
+  if (
+    detail.reviewDecision === "review-required" ||
+    detail.reviewDecision === "changes-requested"
+  ) {
+    return true;
+  }
+  if (detail.checksState === "pending") return true;
+  return detail.checks.some(
+    (check) => check.status === "pending" || check.status === "action-required",
+  );
+}
+
+export function codeupApproveControl(
+  detail: Parameters<typeof codeupCanApprove>[0] & Parameters<typeof codeupMergeBlockReason>[0],
+  approvedLocally: boolean,
+): "offer" | "done" | null {
+  if (detail.state !== "open" || detail.isDraft) return null;
+  if (approvedLocally) return "done";
+  if (codeupMergeBlockReason(detail) === "review" && codeupCanApprove(detail)) return "offer";
+  return null;
 }
 
 export function codeupMergeBlockReason(detail: {

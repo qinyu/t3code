@@ -1,7 +1,10 @@
-import { resolvePullRequestDetailChecks } from "@t3tools/client-runtime/pull-request-checks";
+import {
+  pullRequestChecksRefreshIntervalMs,
+  resolvePullRequestDetailChecks,
+} from "@t3tools/client-runtime/pull-request-checks";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../pullRequest/changeRequestTerm";
-import { T, useGT, useMessages, Var, select, plural, part as gtPart } from "gt-react";
+import { T, msg, useGT, useMessages, Var, select, plural, part as gtPart } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { PullRequestChangeBreakdownRows } from "../pullRequest/PullRequestChangeBreakdownStat";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
@@ -15,6 +18,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId, PullRequestRef } from "@t3tools/contracts";
 import {
   ArrowUpRightIcon,
+  CheckIcon,
   EyeIcon,
   EyeOffIcon,
   FileDiffIcon,
@@ -50,9 +54,9 @@ import {
   readableFailure,
 } from "../pullRequest/pullRequestDetail.logic";
 import {
-  codeupCanApprove,
+  codeupApproveControl,
   codeupMergeBlockReason,
-  codeupReportUrl,
+  codeupNeedsLiveRefresh,
   isCodeupPullRequest,
 } from "./threadDetailsCodeupActions";
 import { PullRequestChecksPopover } from "../pullRequest/PullRequestChecksPopover";
@@ -180,6 +184,19 @@ export function ThreadDetailsPrRow({
     key: `workspace-pr-checks:${refreshKey}`,
     checks: detail?.checks ?? [],
   });
+  const codeup = isCodeupPullRequest(detail?.provider);
+  useLiveRefresh(
+    () => {
+      if (detailQuery.isPending() || checksQuery.isPending()) return false;
+      detailQuery.refresh();
+      checksQuery.refresh();
+    },
+    {
+      enabled: codeup && open && detail !== null && codeupNeedsLiveRefresh(detail),
+      key: `workspace-pr-codeup:${refreshKey}`,
+      intervalMs: pullRequestChecksRefreshIntervalMs(detail?.checks ?? []),
+    },
+  );
 
   const [armedMergeHead, setArmedMergeHead] = useState<string>();
   const { actionPending, pendingAction, perform } = usePullRequestActionRunner({
@@ -204,13 +221,13 @@ export function ThreadDetailsPrRow({
   const [confirmingMerge, setConfirmingMerge] = useState(false);
   const [confirmingApprove, setConfirmingApprove] = useState(false);
   const [approving, setApproving] = useState(false);
+  const [codeupApproved, setCodeupApproved] = useState(false);
   const submitReview = useAtomCommand(pullRequestEnvironment.submitReview, {
     reportFailure: false,
   });
-  const codeup = isCodeupPullRequest(detail?.provider);
   const codeupBlock = codeup && detail !== null ? codeupMergeBlockReason(detail) : null;
-  const codeupReport = codeup && detail !== null ? codeupReportUrl(detail.checks) : null;
-  const showCodeupApprove = codeup && detail !== null && codeupCanApprove(detail);
+  const codeupApprove =
+    codeup && detail !== null ? codeupApproveControl(detail, codeupApproved) : null;
 
   const rowAction =
     pendingAction === "ready" || pendingAction === "merge"
@@ -261,18 +278,13 @@ export function ThreadDetailsPrRow({
       });
       return;
     }
+    setCodeupApproved(true);
     refreshCodeup();
     onActed?.();
   };
 
   const codeupBlockLabel =
-    codeupBlock === "conflict"
-      ? gt`Conflicts`
-      : codeupBlock === "review"
-        ? gt`Needs +1`
-        : codeupBlock === "not-ready"
-          ? gt`Not ready`
-          : null;
+    codeupBlock === "conflict" ? gt`Conflicts` : codeupBlock === "not-ready" ? gt`Not ready` : null;
 
   const handOff = (kind: "conflicts" | "findings", task: PullRequestThreadTask) => {
     if (composerTarget === undefined) {
@@ -663,7 +675,7 @@ export function ThreadDetailsPrRow({
             ) : null}
           </div>
           {watchControl("icon")}
-          {showCodeupApprove ? (
+          {codeupApprove !== null ? (
             <SharedTooltipTrigger
               render={
                 <ThreadDetailsControl
@@ -671,48 +683,28 @@ export function ThreadDetailsPrRow({
                   variant="ghost"
                   size="sm"
                   part="meta"
-                  disabled={approving || actionPending}
+                  tone={codeupApprove === "done" ? "success" : "default"}
+                  disabled={codeupApprove === "done" || approving || actionPending}
                   onClick={() => setConfirmingApprove(true)}
                 />
               }
-              label={gt`Approve this merge request`}
-            >
-              {approving ? gt`Approving...` : "+1"}
-            </SharedTooltipTrigger>
-          ) : null}
-          {codeup ? (
-            <SharedTooltipTrigger
-              render={
-                <ThreadDetailsControl
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  part="meta"
-                  onClick={refreshCodeup}
-                />
+              label={
+                codeupApprove === "done" ? m(msg("Approved +1")) : gt`Approve this merge request`
               }
-              label={gt`Refresh merge request status`}
             >
-              {gt`Refresh`}
+              {codeupApprove === "done" ? (
+                <>
+                  <CheckIcon aria-hidden className="size-3.5 text-success" />
+                  +1
+                </>
+              ) : approving ? (
+                gt`Approving...`
+              ) : (
+                "+1"
+              )}
             </SharedTooltipTrigger>
           ) : null}
-          {codeupReport !== null ? (
-            <SharedTooltipTrigger
-              render={
-                <ThreadDetailsControl
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  part="meta"
-                  onClick={() => window.open(codeupReport, "_blank", "noopener,noreferrer")}
-                />
-              }
-              label={gt`Open the check report`}
-            >
-              {gt`Report`}
-            </SharedTooltipTrigger>
-          ) : null}
-          {codeupBlock !== null && rowAction !== "merge" && pendingAction !== "merge" ? (
+          {codeupBlockLabel !== null && rowAction !== "merge" && pendingAction !== "merge" ? (
             <SharedTooltipTrigger
               render={
                 <ThreadDetailsControl
@@ -725,8 +717,7 @@ export function ThreadDetailsPrRow({
               }
               label={codeupBlockLabel}
             >
-              {gt({ context: "verb, merges a pull request" })`Merge`}
-              {codeupBlockLabel === null ? null : ` · ${codeupBlockLabel}`}
+              {codeupBlockLabel}
             </SharedTooltipTrigger>
           ) : null}
           {trailingAction ? (
@@ -758,7 +749,7 @@ export function ThreadDetailsPrRow({
       ) : (
         openRow(label, "row")
       )}
-      {showCodeupApprove ? (
+      {codeupApprove === "offer" ? (
         <AlertDialog open={confirmingApprove} onOpenChange={(open) => setConfirmingApprove(open)}>
           <AlertDialogPopup>
             <AlertDialogHeader>

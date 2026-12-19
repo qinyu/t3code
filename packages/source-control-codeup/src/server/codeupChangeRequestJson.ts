@@ -40,6 +40,11 @@ export const CodeupChangeRequestDetail = Schema.Struct({
   createdAt: text,
   updateTime: text,
   updatedAt: text,
+  mergedAt: text,
+  mergeTime: text,
+  closedAt: text,
+  closeTime: text,
+  closedTime: text,
   mergedRevision: text,
   sourceCommitId: text,
   projectId: Schema.optional(Schema.Union([Schema.Number, Schema.String])),
@@ -485,6 +490,42 @@ export function mapChangeRequestState(status: string): PullRequestState {
   if (status === "MERGED") return "merged";
   if (status === "CLOSED") return "closed";
   return "open";
+}
+
+function firstTime(...values: ReadonlyArray<string | null | undefined>): string | null {
+  for (const value of values) {
+    const trimmed = value?.trim();
+    if (trimmed) return trimmed;
+  }
+  return null;
+}
+
+export function changeRequestTerminalTimes(
+  row: Pick<
+    typeof CodeupChangeRequestDetail.Type,
+    | "status"
+    | "state"
+    | "mergedAt"
+    | "mergeTime"
+    | "closedAt"
+    | "closeTime"
+    | "closedTime"
+    | "updateTime"
+    | "updatedAt"
+    | "createTime"
+    | "createdAt"
+  >,
+): { readonly mergedAt: string | null; readonly closedAt: string | null } {
+  const state = mapChangeRequestState(changeRequestStatus(row));
+  const updatedAt =
+    firstTime(row.updateTime, row.updatedAt, row.createTime, row.createdAt) ??
+    "1970-01-01T00:00:00.000Z";
+  return {
+    mergedAt: firstTime(row.mergedAt, row.mergeTime) ?? (state === "merged" ? updatedAt : null),
+    closedAt:
+      firstTime(row.closedAt, row.closeTime, row.closedTime) ??
+      (state === "closed" ? updatedAt : null),
+  };
 }
 
 export function mapIsDraft(input: {

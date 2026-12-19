@@ -416,6 +416,107 @@ describe("CodeupPullRequestProvider", () => {
     });
   });
 
+  it.effect("returns mergedAt on the merge action summary", () => {
+    let reads = 0;
+    const server = fakeCodeup({
+      [`GET ${central(changePath)}`]: () => {
+        reads += 1;
+        return reads === 1
+          ? detail
+          : {
+              ...detail,
+              status: "MERGED",
+              mergeTime: "2026-09-12T13:00:00Z",
+              updateTime: "2026-09-12T13:00:00Z",
+            };
+      },
+      [`GET ${central(repoPath)}/protectedBranches`]: [],
+      [`POST ${central(changePath)}/merge`]: { result: true },
+    });
+    return Effect.gen(function* () {
+      const provider = yield* CodeupPullRequestProvider.make;
+      const summary = yield* provider.runAction({
+        ...target,
+        action: "merge",
+        mergeMethod: "merge",
+      });
+      assert.strictEqual(summary?.state, "merged");
+      assert.strictEqual(summary?.mergedAt, "2026-09-12T13:00:00Z");
+      assert.strictEqual(summary?.closedAt, null);
+    }).pipe(Effect.provide(server.layer));
+  });
+
+  it.effect("infers a central organization id from a 24-hex repository prefix", () => {
+    const inferred = {
+      cwd: "/repo",
+      host: "codeup.aliyun.com",
+      repository: "000000000000000000000001/group/repo",
+      number: 7,
+    };
+    const inferredRepo = "/repositories/000000000000000000000001%2Fgroup%2Frepo";
+    const inferredChange = `${inferredRepo}/changeRequests/7`;
+    const inferredPath = (suffix: string) =>
+      `/oapi/v1/codeup/organizations/000000000000000000000001${suffix}`;
+    const configuredPath = (suffix: string) =>
+      `/oapi/v1/codeup/organizations/aaaaaaaaaaaaaaaaaaaaaaaa${suffix}`;
+    const inferredServer = fakeCodeup(
+      {
+        [`GET ${inferredPath(inferredRepo)}`]: {
+          ...repository,
+          pathWithNamespace: inferred.repository,
+        },
+        [`GET ${inferredPath(inferredChange)}`]: detail,
+        [`GET ${inferredPath(inferredChange)}/diffs/patches`]: patchSets,
+        [`GET ${inferredPath(inferredChange)}/ciCheckList`]: { checkList: [] },
+        [`GET ${inferredPath(inferredRepo)}/compares`]: { diffs: [] },
+        [`GET ${inferredPath(inferredRepo)}/checkRuns`]: [],
+      },
+      { organizationId: null, env: { ALIBABA_CLOUD_YUNXIAO_ACCESS_TOKEN: "pt-central" } },
+    );
+    const configuredServer = fakeCodeup(
+      {
+        [`GET ${configuredPath(inferredRepo)}`]: {
+          ...repository,
+          pathWithNamespace: inferred.repository,
+        },
+        [`GET ${configuredPath(inferredChange)}`]: detail,
+        [`GET ${configuredPath(inferredChange)}/diffs/patches`]: patchSets,
+        [`GET ${configuredPath(inferredChange)}/ciCheckList`]: { checkList: [] },
+        [`GET ${configuredPath(inferredRepo)}/compares`]: { diffs: [] },
+        [`GET ${configuredPath(inferredRepo)}/checkRuns`]: [],
+      },
+      {
+        organizationId: "aaaaaaaaaaaaaaaaaaaaaaaa",
+        env: {
+          ALIBABA_CLOUD_YUNXIAO_ACCESS_TOKEN: "pt-central",
+          ALIBABA_CLOUD_YUNXIAO_ORGANIZATION_ID: "aaaaaaaaaaaaaaaaaaaaaaaa",
+        },
+      },
+    );
+    return Effect.gen(function* () {
+      const inferredProvider = yield* CodeupPullRequestProvider.make.pipe(
+        Effect.provide(inferredServer.layer),
+      );
+      const change = yield* inferredProvider.getChangeRequest(inferred);
+      assert.strictEqual(change.title, "Change");
+      assert.isTrue(
+        inferredServer.sent.every((request) =>
+          request.path.includes("/organizations/000000000000000000000001/"),
+        ),
+      );
+
+      const configuredProvider = yield* CodeupPullRequestProvider.make.pipe(
+        Effect.provide(configuredServer.layer),
+      );
+      yield* configuredProvider.getChangeRequest(inferred);
+      assert.isTrue(
+        configuredServer.sent.every((request) =>
+          request.path.includes("/organizations/aaaaaaaaaaaaaaaaaaaaaaaa/"),
+        ),
+      );
+    });
+  });
+
   it.effect("uses Region paths without an organization id", () => {
     const server = fakeCodeup(
       {

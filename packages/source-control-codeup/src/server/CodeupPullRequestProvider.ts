@@ -16,7 +16,12 @@ import {
   type PullRequestProviderFailure,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 
-import { codeupApiPath, DEFAULT_WEB_HOST, isCodeupHost } from "../shared/codeupHosts.ts";
+import {
+  codeupApiPath,
+  DEFAULT_WEB_HOST,
+  isCodeupHost,
+  resolveCodeupOrganizationId,
+} from "../shared/codeupHosts.ts";
 import { definition } from "../shared/definition.ts";
 
 import * as CodeupApi from "./CodeupApi.ts";
@@ -35,6 +40,7 @@ import {
   changeRequestHeadSha,
   changeRequestSourceBranch,
   changeRequestStatus,
+  changeRequestTerminalTimes,
   changeRequestUrl,
   checkRunsOf,
   ciChecksOf,
@@ -122,6 +128,7 @@ function toChangeRequest(
 ): ProviderChangeRequest {
   const status = changeRequestStatus(row);
   const createdAt = row.createTime ?? row.createdAt ?? "1970-01-01T00:00:00.000Z";
+  const { mergedAt, closedAt } = changeRequestTerminalTimes(row);
   return {
     number: row.localId,
     title: row.title,
@@ -142,6 +149,8 @@ function toChangeRequest(
     deletions: 0,
     createdAt,
     updatedAt: row.updateTime ?? row.updatedAt ?? createdAt,
+    mergedAt,
+    closedAt,
     reviewRequestLogins: (row.reviewers ?? []).flatMap((reviewer) => {
       const login = reviewer.username?.trim() || reviewer.name?.trim();
       return login ? [login] : [];
@@ -167,6 +176,8 @@ function toSummary(
     state: change.state,
     isDraft: change.isDraft,
     updatedAt: change.updatedAt,
+    mergedAt: change.mergedAt ?? null,
+    closedAt: change.closedAt ?? null,
     ...(row.mergedRevision ? { headSha: row.mergedRevision } : {}),
     reviewDecision: change.reviewDecision,
     mergeability: change.mergeability,
@@ -504,7 +515,11 @@ export const make = Effect.gen(function* () {
           {
             host: input.host,
             path: codeupApiPath({
-              organizationId: credential.organizationId,
+              organizationId: resolveCodeupOrganizationId({
+                host: input.host,
+                configuredOrganizationId: credential.organizationId,
+                repository: input.repository,
+              }),
               suffix: "/changeRequests",
             }),
             query: {
@@ -620,8 +635,8 @@ export const make = Effect.gen(function* () {
                 ...stats,
                 body: detail.description ?? "",
                 ...(headSha === undefined ? {} : { headSha }),
-                mergedAt: change.state === "merged" ? change.updatedAt : null,
-                closedAt: change.state === "closed" ? change.updatedAt : null,
+                mergedAt: change.mergedAt ?? null,
+                closedAt: change.closedAt ?? null,
                 reviewers: (detail.reviewers ?? []).flatMap((reviewer) => {
                   const actor = mapActor(reviewer);
                   return actor ? [actor] : [];

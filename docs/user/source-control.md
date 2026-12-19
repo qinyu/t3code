@@ -16,7 +16,7 @@ Install Git and authenticate on the machine running your T3 Code server (for rem
 | **GitCafe**         | Save a token in Settings, set `CAFE_TOKEN` (+ `CAFE_HOST`), or install `@gitcafe/cli` and run `cafe auth login --host https://git.cafe/api`. Line comments are not yet supported; stack merges/updates are native.                                                                                                                                                                                                        |
 | **Cursor Origin**   | Install [Origin CLI](https://cursor.com/docs/origin/cli) and run `origin auth login` (`origin auth setup-git` if push prompts for credentials). Uses private HTTPS repos; GitHub-mirrored PRs stay on GitHub.                                                                                                                                                                                                             |
 | **TanStack Source** | Save a token in Settings, set `SRC_TOKEN`, or run `src auth login --web`. Supports live CI logs, private PRs on public repos, and issues.                                                                                                                                                                                                                                                                                 |
-| **Codeup**          | Save a Yunxiao personal access token in **Settings → Source control & issues → Codeup** (see [Codeup](#codeup)), or set `ALIBABA_CLOUD_YUNXIAO_ACCESS_TOKEN`. Central edition also needs the organization ID; Region edition uses the instance web host and OpenAPI domain.                                                                                                                                               |
+| **Codeup**          | Save a Yunxiao personal access token in **Settings → Source control & issues → Codeup** (see [Codeup](#codeup)), or set `ALIBABA_CLOUD_YUNXIAO_ACCESS_TOKEN`. Central edition uses the organization ID from Settings, the environment, or a 24-hex repository path prefix; Region edition uses the instance web host and OpenAPI domain.                                                                                  |
 
 ### Several GitHub accounts
 
@@ -36,7 +36,7 @@ Update the server and every connected client before using these choices: an olde
 Open **Settings → Source control & issues**, expand **Codeup**, and enter:
 
 - **Personal access token**: a Yunxiao token (`pt-…`), sent as `x-yunxiao-token`
-- **Organization ID**: required for central edition (`codeup.aliyun.com`)
+- **Organization ID**: central edition (`codeup.aliyun.com`). Leave empty to take the 24-hex organization prefix from the repository path.
 - **API base URL**: central edition uses `https://openapi-rdc.aliyuncs.com`; Region edition uses the instance OpenAPI domain
 - **Web host**: central edition uses `codeup.aliyun.com`; Region edition uses the git host from clone URLs
 

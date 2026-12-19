@@ -10,6 +10,7 @@ import {
   latestSourcePatchSet,
   latestTargetPatchSet,
   listPageNumber,
+  changeRequestTerminalTimes,
   mapChangeRequestState,
   checkRunsOf,
   codeupMergeMessage,
@@ -40,6 +41,28 @@ describe("codeupChangeRequestJson", () => {
     expect(mapChangeRequestState("TO_BE_MERGED")).toBe("open");
     expect(mapChangeRequestState("CLOSED")).toBe("closed");
     expect(mapChangeRequestState("MERGED")).toBe("merged");
+  });
+
+  it("prefers real merge and close times, then falls back to updatedAt", () => {
+    expect(
+      changeRequestTerminalTimes({
+        status: "MERGED",
+        mergeTime: "2026-09-12T13:00:00Z",
+        updateTime: "2026-09-12T12:30:00Z",
+      }),
+    ).toEqual({ mergedAt: "2026-09-12T13:00:00Z", closedAt: null });
+    expect(
+      changeRequestTerminalTimes({
+        status: "MERGED",
+        updateTime: "2026-09-12T12:30:00Z",
+      }),
+    ).toEqual({ mergedAt: "2026-09-12T12:30:00Z", closedAt: null });
+    expect(
+      changeRequestTerminalTimes({
+        status: "CLOSED",
+        updateTime: "2026-09-12T12:30:00Z",
+      }),
+    ).toEqual({ mergedAt: null, closedAt: "2026-09-12T12:30:00Z" });
   });
 
   it("normalizes list state vs detail status and nullable source branches", () => {

@@ -334,13 +334,12 @@ it.each([
   );
 });
 
-it("offers Codeup +1, refresh, report, and a blocked merge reason", async () => {
+it("offers one Codeup +1 control and hides refresh, report, and Needs +1", async () => {
   await using screen = await setup();
   state.provider = "codeup";
   state.reviewDecision = "review-required";
   state.mergeAllowed = false;
   state.checkUrl = "https://flow.example/report";
-  const openReport = vi.spyOn(window, "open").mockReturnValue(null);
   await act(async () => {
     await screen.rerender(
       <ThreadDetailsPrRow
@@ -354,19 +353,14 @@ it("offers Codeup +1, refresh, report, and a blocked merge reason", async () => 
       />,
     );
   });
-  const merge = [...screen.container.querySelectorAll("button")].find((button) =>
-    button.textContent?.includes("Merge"),
+  const labels = [...screen.container.querySelectorAll("button")].map((button) =>
+    button.textContent?.trim(),
   );
-  expect(merge?.disabled).toBe(true);
-  expect(merge?.textContent).toContain("Needs +1");
-  await clickButton(screen.container, "Refresh");
-  expect(state.refresh).toHaveBeenCalled();
-  await clickButton(screen.container, "Report");
-  expect(openReport).toHaveBeenCalledWith(
-    "https://flow.example/report",
-    "_blank",
-    "noopener,noreferrer",
-  );
+  expect(labels).toContain("+1");
+  expect(labels.some((label) => label?.includes("Needs +1"))).toBe(false);
+  expect(labels).not.toContain("Refresh");
+  expect(labels).not.toContain("Report");
+  expect(labels).not.toContain("Merge");
   await clickButton(screen.container, "+1");
   const dialog = document.querySelector('[role="alertdialog"]')!;
   await clickButton(dialog, "+1");
@@ -379,7 +373,40 @@ it("offers Codeup +1, refresh, report, and a blocked merge reason", async () => 
       }),
     }),
   );
-  openReport.mockRestore();
+  const approved = [...screen.container.querySelectorAll("button")].find(
+    (button) => button.textContent?.includes("+1") && button.disabled,
+  );
+  expect(approved?.textContent).toContain("+1");
+  expect(approved?.querySelector("svg")).not.toBeNull();
+});
+
+it("shows a short disabled Codeup merge hint for conflict and unreadiness", async () => {
+  await using screen = await setup();
+  state.provider = "codeup";
+  state.mergeAllowed = false;
+  state.status = "pending";
+  await act(async () => {
+    await screen.rerender(
+      <ThreadDetailsPrRow
+        environmentId={EnvironmentId.make("environment")}
+        pr={null}
+        number={1}
+        status={null}
+        project={repositoryProject}
+        label="Test PR"
+        onOpen={vi.fn()}
+      />,
+    );
+  });
+  const notReady = [...screen.container.querySelectorAll("button")].find(
+    (button) => button.textContent?.trim() === "Not ready",
+  );
+  expect(notReady?.disabled).toBe(true);
+  expect(
+    [...screen.container.querySelectorAll("button")].some((button) =>
+      button.textContent?.includes("Merge"),
+    ),
+  ).toBe(false);
 });
 
 it("confirms a ready Codeup merge keeps a merge commit", async () => {

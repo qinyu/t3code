@@ -54,8 +54,8 @@ export const settings = makeProviderSettingsSchema(
     organizationId: text({
       title: "Organization ID",
       description:
-        "Required for central edition (codeup.aliyun.com). Leave empty for Region edition.",
-      providerSettingsForm: { placeholder: "60d54f3daccf2bbd6659f3ad" },
+        "Central edition (codeup.aliyun.com). Leave empty to use the 24-hex organization prefix from the repository path, or for Region edition.",
+      providerSettingsForm: { placeholder: "000000000000000000000001" },
     }),
     apiBaseUrl: text({
       title: "API base URL",

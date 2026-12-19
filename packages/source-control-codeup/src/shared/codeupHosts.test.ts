@@ -12,6 +12,7 @@ import {
   normalizeApiBaseUrl,
   parseCodeupRemote,
   registerCodeupHost,
+  resolveCodeupOrganizationId,
 } from "./codeupHosts.ts";
 
 afterEach(() => {
@@ -57,13 +58,44 @@ describe("codeupHosts", () => {
     expect(parseCodeupRemote("https://github.com/org/repo.git")).toBeNull();
   });
 
+  it("infers a central organization id from a 24-hex repository prefix", () => {
+    expect(
+      resolveCodeupOrganizationId({
+        host: DEFAULT_WEB_HOST,
+        configuredOrganizationId: null,
+        repository: "000000000000000000000001/group/repo",
+      }),
+    ).toBe("000000000000000000000001");
+    expect(
+      resolveCodeupOrganizationId({
+        host: DEFAULT_WEB_HOST,
+        configuredOrganizationId: "aaaaaaaaaaaaaaaaaaaaaaaa",
+        repository: "000000000000000000000001/group/repo",
+      }),
+    ).toBe("aaaaaaaaaaaaaaaaaaaaaaaa");
+    expect(
+      resolveCodeupOrganizationId({
+        host: DEFAULT_WEB_HOST,
+        configuredOrganizationId: null,
+        repository: "group/repo",
+      }),
+    ).toBeNull();
+    expect(
+      resolveCodeupOrganizationId({
+        host: "git.company.example",
+        configuredOrganizationId: null,
+        repository: "000000000000000000000001/group/repo",
+      }),
+    ).toBeNull();
+  });
+
   it("builds central and Region OpenAPI paths", () => {
     expect(
       codeupApiPath({
-        organizationId: "60d54f3daccf2bbd6659f3ad",
+        organizationId: "000000000000000000000001",
         suffix: "/repositories/a%2Fb",
       }),
-    ).toBe("/oapi/v1/codeup/organizations/60d54f3daccf2bbd6659f3ad/repositories/a%2Fb");
+    ).toBe("/oapi/v1/codeup/organizations/000000000000000000000001/repositories/a%2Fb");
     expect(codeupApiPath({ organizationId: null, suffix: "repositories/a%2Fb" })).toBe(
       "/oapi/v1/codeup/repositories/a%2Fb",
     );

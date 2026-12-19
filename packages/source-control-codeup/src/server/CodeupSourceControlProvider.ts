@@ -19,6 +19,7 @@ import {
   DEFAULT_WEB_HOST,
   parseCodeupRemote,
   registeredCodeupHosts,
+  resolveCodeupOrganizationId,
 } from "../shared/codeupHosts.ts";
 import { definition, parsePullRequestUrl } from "../shared/definition.ts";
 import {
@@ -229,7 +230,11 @@ export const make = Effect.gen(function* () {
           {
             host: target.host,
             path: codeupApiPath({
-              organizationId: credential.organizationId,
+              organizationId: resolveCodeupOrganizationId({
+                host: target.host,
+                configuredOrganizationId: credential.organizationId,
+                repository: target.repository,
+              }),
               suffix: "/changeRequests",
             }),
             query: {
@@ -362,7 +367,11 @@ export const make = Effect.gen(function* () {
           host: webHost,
           method: "POST",
           path: codeupApiPath({
-            organizationId: credential.organizationId,
+            organizationId: resolveCodeupOrganizationId({
+              host: webHost,
+              configuredOrganizationId: credential.organizationId,
+              repository: path,
+            }),
             suffix: "/repositories",
           }),
           body: {

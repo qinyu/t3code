@@ -9,7 +9,12 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
-import { codeupApiPath, encodeRepositoryId, isCodeupHost } from "../shared/codeupHosts.ts";
+import {
+  codeupApiPath,
+  encodeRepositoryId,
+  isCodeupHost,
+  resolveCodeupOrganizationId,
+} from "../shared/codeupHosts.ts";
 
 import * as CodeupCredentials from "./CodeupCredentials.ts";
 
@@ -247,7 +252,14 @@ export const make = Effect.gen(function* () {
         ),
       );
       const suffix = `/repositories/${encodeRepositoryId(input.repository)}${input.suffix ?? ""}`;
-      return codeupApiPath({ organizationId: credential.organizationId, suffix });
+      return codeupApiPath({
+        organizationId: resolveCodeupOrganizationId({
+          host: input.host,
+          configuredOrganizationId: credential.organizationId,
+          repository: input.repository,
+        }),
+        suffix,
+      });
     }),
   });
 });

@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  codeupApproveControl,
   codeupCanApprove,
   codeupMergeBlockReason,
-  codeupReportUrl,
+  codeupNeedsLiveRefresh,
   isCodeupPullRequest,
 } from "./threadDetailsCodeupActions";
 
@@ -21,13 +22,9 @@ const open = {
 };
 
 describe("threadDetailsCodeupActions", () => {
-  it("recognizes Codeup and the first public check report", () => {
+  it("recognizes Codeup", () => {
     expect(isCodeupPullRequest("codeup")).toBe(true);
     expect(isCodeupPullRequest("github")).toBe(false);
-    expect(
-      codeupReportUrl([{ url: "javascript:alert(1)" }, { url: "https://flow.example/report" }]),
-    ).toBe("https://flow.example/report");
-    expect(codeupReportUrl([{ url: null }])).toBeNull();
   });
 
   it("blocks Codeup merge for conflict, review, and unreadiness", () => {
@@ -60,5 +57,24 @@ describe("threadDetailsCodeupActions", () => {
         viewerPermissions: { verdicts: ["comment"] },
       }),
     ).toBe(false);
+  });
+
+  it("turns the review gate into one +1 control and refreshes while review or checks are pending", () => {
+    const review = { ...open, reviewDecision: "review-required" as const };
+    expect(codeupApproveControl(review, false)).toBe("offer");
+    expect(codeupApproveControl(review, true)).toBe("done");
+    expect(codeupApproveControl(open, false)).toBeNull();
+    expect(
+      codeupApproveControl({ ...review, viewerPermissions: { verdicts: ["comment"] } }, false),
+    ).toBeNull();
+    expect(codeupNeedsLiveRefresh(review)).toBe(true);
+    expect(
+      codeupNeedsLiveRefresh({
+        ...open,
+        checks: [{ ...open.checks[0]!, status: "pending" }],
+      }),
+    ).toBe(true);
+    expect(codeupNeedsLiveRefresh(open)).toBe(false);
+    expect(codeupNeedsLiveRefresh({ ...open, state: "merged" })).toBe(false);
   });
 });
