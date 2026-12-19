@@ -32,7 +32,7 @@ concurrency:
 env:
   UPSTREAM_REPO: pingdotgg/t3code
   PATCH_BRANCHES: codeup-source-control-upstream feat/preview-reuse-same-url-tab feat/fork-dmg-updater
-  PATCH_COMMITS: 0654041d84 1a0afab2d1 49d1b66a6526b2a529ec0b25860fbd4c036d1635 5ffa2511c455efff6e44a9f79cc2d752133ba86b 901ac6f075f5c87773e59fcddec6497f24f0954b 34c1e04eca 14dbf7bbe6e9f7e01b74bb680aa5c3870315afdb c5f326c7dc5928ec7e2bfedaf383aa026bacfb5d 8a1bb4e1330df4917b9835c4d94492209627f1a9
+  PATCH_COMMITS: 0654041d84 1a0afab2d1 49d1b66a6526b2a529ec0b25860fbd4c036d1635 5ffa2511c455efff6e44a9f79cc2d752133ba86b 901ac6f075f5c87773e59fcddec6497f24f0954b 34c1e04eca 14dbf7bbe6e9f7e01b74bb680aa5c3870315afdb c5f326c7dc5928ec7e2bfedaf383aa026bacfb5d 8a1bb4e1330df4917b9835c4d94492209627f1a9 cf93e044354e0f0cefeea3d5ee78be5270be465c b90c6c319a577d8e5200af6fe94868bd1416dde4
 
 jobs:
   check:
@@ -104,6 +104,10 @@ jobs:
             git fetch --no-tags --depth=30 origin "refs/heads/${branch}:refs/remotes/origin/${branch}"
           done
           for sha in $PATCH_COMMITS; do
+            # GitHub rejects abbreviated SHAs. Depth 2 keeps the parent so cherry-pick can diff.
+            if [ "${#sha}" -eq 40 ]; then
+              git fetch --no-tags --depth=2 origin "$sha"
+            fi
             echo "Applying patch commit ${sha}..."
             if ! git cherry-pick -x "$sha"; then
               git cherry-pick --abort || true
@@ -117,19 +121,44 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
 
       - name: Build unsigned arm64 DMG
+        shell: bash
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
           GITHUB_REPOSITORY: ""
           T3CODE_DESKTOP_UPDATE_REPOSITORY: ""
           T3CODE_FORK_UPDATE_REPO: ${{ github.repository }}
           T3CODE_FORK_RELEASE_TAG: ${{ needs.check.outputs.fork_tag }}
-        run: vp run dist:desktop:dmg:arm64
+          UPSTREAM_TAG: ${{ needs.check.outputs.upstream_tag }}
+        run: |
+          desktop_version="${UPSTREAM_TAG#v}"
+          export T3CODE_DESKTOP_VERSION="${desktop_version%%-nightly.*}"
+          vp run dist:desktop:dmg:arm64
 
       - name: Upload macOS arm64 DMG artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          mkdir -p upload
+          dmgs=(release/*.dmg)
+          if [ "${#dmgs[@]}" -eq 0 ]; then
+            echo "::error::No macOS DMG found in release/"
+            exit 1
+          fi
+          cp "${dmgs[@]}" upload/
+          zips=(release/*.zip)
+          if [ "${#zips[@]}" -gt 0 ]; then cp "${zips[@]}" upload/; fi
+          blockmaps=(release/*.blockmap)
+          if [ "${#blockmaps[@]}" -gt 0 ]; then cp "${blockmaps[@]}" upload/; fi
+          for manifest in release/latest-mac.yml release/nightly-mac.yml; do
+            if [ -f "$manifest" ]; then cp "$manifest" upload/; fi
+          done
+          ls -l upload
+      - name: Upload macOS arm64 artifacts
         uses: actions/upload-artifact@v4
         with:
           name: t3code-mac-arm64
-          path: release/*.dmg
+          path: upload/*
           if-no-files-found: error
           retention-days: 7
 
@@ -161,6 +190,10 @@ jobs:
             git fetch --no-tags --depth=30 origin "refs/heads/${branch}:refs/remotes/origin/${branch}"
           done
           for sha in $PATCH_COMMITS; do
+            # GitHub rejects abbreviated SHAs. Depth 2 keeps the parent so cherry-pick can diff.
+            if [ "${#sha}" -eq 40 ]; then
+              git fetch --no-tags --depth=2 origin "$sha"
+            fi
             echo "Applying patch commit ${sha}..."
             if ! git cherry-pick -x "$sha"; then
               git cherry-pick --abort || true
@@ -181,13 +214,35 @@ jobs:
           T3CODE_DESKTOP_UPDATE_REPOSITORY: ""
           T3CODE_FORK_UPDATE_REPO: ${{ github.repository }}
           T3CODE_FORK_RELEASE_TAG: ${{ needs.check.outputs.fork_tag }}
-        run: vp run dist:desktop:win:x64
+          UPSTREAM_TAG: ${{ needs.check.outputs.upstream_tag }}
+        run: |
+          desktop_version="${UPSTREAM_TAG#v}"
+          export T3CODE_DESKTOP_VERSION="${desktop_version%%-nightly.*}"
+          vp run dist:desktop:win:x64
 
+      - name: Stage Windows x64 artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          mkdir -p upload
+          exes=(release/*x64*.exe)
+          if [ "${#exes[@]}" -eq 0 ]; then
+            echo "::error::No Windows x64 NSIS exe found in release/"
+            exit 1
+          fi
+          cp "${exes[@]}" upload/
+          blockmaps=(release/*.blockmap)
+          if [ "${#blockmaps[@]}" -gt 0 ]; then cp "${blockmaps[@]}" upload/; fi
+          for manifest in release/latest.yml release/nightly.yml; do
+            if [ -f "$manifest" ]; then cp "$manifest" upload/; fi
+          done
+          ls -l upload
       - name: Upload Windows x64 NSIS artifact
         uses: actions/upload-artifact@v4
         with:
           name: t3code-win-x64
-          path: release/*.exe
+          path: upload/*
           if-no-files-found: error
           retention-days: 7
 
@@ -225,7 +280,13 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          assets=(dist/*.dmg dist/*.exe)
+          assets=()
+          for f in dist/*.dmg dist/*.exe dist/*.zip dist/*.blockmap dist/*.yml; do
+            case "$(basename "$f")" in
+              builder-debug.yml) ;;
+              *) assets+=("$f") ;;
+            esac
+          done
           if [ "${#assets[@]}" -eq 0 ]; then
             echo "::error::No installer artifacts found in dist/"
             exit 1
