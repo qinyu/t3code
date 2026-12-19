@@ -1,0 +1,183 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  expectedSha256ForFile,
+  forkDmgInstallHelperArgs,
+  forkUpdateTargetRejection,
+  isAllowedForkUpdateUrl,
+  parseSha256Sums,
+  resolveForkUpdateBuildConfig,
+  selectForkDmgOffer,
+  sha256Matches,
+  type ForkGithubRelease,
+} from "./forkDmgUpdate.ts";
+
+const dmg = "T3-Code-0.1.18-nightly.20261220.7000-arm64.dmg";
+const hash = "a".repeat(64);
+
+const release = (
+  tagName: string,
+  extras: Partial<ForkGithubRelease> & { readonly assets?: ForkGithubRelease["assets"] } = {},
+): ForkGithubRelease => ({
+  tagName,
+  prerelease: true,
+  draft: false,
+  body: "notes",
+  assets: extras.assets ?? [
+    {
+      name: dmg.replace(
+        "20261220.7000",
+        tagName.includes("7000") ? "20261220.7000" : "20261219.6465",
+      ),
+      browserDownloadUrl: `https://github.com/qinyu/t3code/releases/download/${tagName}/app-arm64.dmg`,
+    },
+    {
+      name: "SHA256SUMS.txt",
+      browserDownloadUrl: `https://github.com/qinyu/t3code/releases/download/${tagName}/SHA256SUMS.txt`,
+    },
+  ],
+  ...extras,
+});
+
+describe("fork DMG update selection", () => {
+  it("enables only a GitHub repo plus a -codeup release tag", () => {
+    expect(
+      resolveForkUpdateBuildConfig("qinyu/t3code", "v0.1.18-nightly.20261219.6465-codeup"),
+    ).toEqual({
+      owner: "qinyu",
+      repo: "t3code",
+      repository: "qinyu/t3code",
+      releaseTag: "v0.1.18-nightly.20261219.6465-codeup",
+    });
+    expect(resolveForkUpdateBuildConfig("", "v1-codeup")).toBeNull();
+    expect(resolveForkUpdateBuildConfig("qinyu/t3code", "v1")).toBeNull();
+    expect(resolveForkUpdateBuildConfig("qinyu/t3code/extra", "v1-codeup")).toBeNull();
+  });
+
+  it("picks the newest *-codeup prerelease that ships an arm64 DMG", () => {
+    const offer = selectForkDmgOffer(
+      [
+        release("v0.1.18-nightly.20261219.6500", {
+          assets: [
+            {
+              name: "T3-Code-x64.dmg",
+              browserDownloadUrl: "https://github.com/qinyu/t3code/releases/download/x/x64.dmg",
+            },
+            {
+              name: "SHA256SUMS.txt",
+              browserDownloadUrl:
+                "https://github.com/qinyu/t3code/releases/download/x/SHA256SUMS.txt",
+            },
+          ],
+        }),
+        release("v0.1.18", { prerelease: false }),
+        release("v0.1.18-nightly.20261219.6400-codeup"),
+        release("v0.1.18-nightly.20261220.7000-codeup"),
+        release("v0.1.18-nightly.20261221.8000-codeup", { draft: true }),
+      ],
+      "0.1.18-nightly.20261219.6465",
+    );
+    expect(offer?.tagName).toBe("v0.1.18-nightly.20261220.7000-codeup");
+    expect(offer?.version).toBe("0.1.18-nightly.20261220.7000");
+  });
+
+  it("ignores releases that are not newer than the running build", () => {
+    expect(
+      selectForkDmgOffer(
+        [release("v0.1.18-nightly.20261219.6465-codeup")],
+        "0.1.18-nightly.20261219.6465",
+      ),
+    ).toBeNull();
+  });
+});
+
+describe("SHA256SUMS.txt", () => {
+  it("reads a matching DMG line and rejects missing or malformed files", () => {
+    const sums = parseSha256Sums(`${hash}  ${dmg}\nbbbb  ignored\n`);
+    expect(sums).toBeNull();
+    const parsed = parseSha256Sums(`# comment\n${hash} *${dmg}\n`);
+    expect(parsed).not.toBeNull();
+    expect(expectedSha256ForFile(parsed!, dmg)).toBe(hash);
+    expect(expectedSha256ForFile(parsed!, "other.dmg")).toBeNull();
+    expect(parseSha256Sums("")).toBeNull();
+    expect(sha256Matches(hash, hash.toUpperCase())).toBe(true);
+    expect(sha256Matches(hash, "b".repeat(64))).toBe(false);
+  });
+});
+
+describe("fork update URL allowlist", () => {
+  it("allows GitHub HTTPS hosts and rejects everything else", () => {
+    expect(isAllowedForkUpdateUrl("https://api.github.com/repos/qinyu/t3code/releases")).toBe(true);
+    expect(
+      isAllowedForkUpdateUrl("https://github.com/qinyu/t3code/releases/download/t/a.dmg"),
+    ).toBe(true);
+    expect(isAllowedForkUpdateUrl("https://objects.githubusercontent.com/foo")).toBe(true);
+    expect(isAllowedForkUpdateUrl("http://github.com/qinyu/t3code")).toBe(false);
+    expect(isAllowedForkUpdateUrl("https://evil.example/github.com")).toBe(false);
+    expect(isAllowedForkUpdateUrl("https://github.com.evil.test/x")).toBe(false);
+  });
+});
+
+describe("fork update target guard", () => {
+  const packaged = {
+    isPackaged: true,
+    isDevelopment: false,
+    parentWritable: true,
+  };
+
+  it("allows only a writable packaged T3 Code (Beta).app", () => {
+    expect(
+      forkUpdateTargetRejection({
+        ...packaged,
+        bundlePath: "/Applications/T3 Code (Beta).app",
+      }),
+    ).toBeNull();
+  });
+
+  it("refuses Nightly, development paths, and unwritable parents", () => {
+    expect(
+      forkUpdateTargetRejection({
+        ...packaged,
+        bundlePath: "/Applications/T3 Code (Nightly).app",
+      }),
+    ).toMatch(/Nightly/);
+    expect(
+      forkUpdateTargetRejection({
+        ...packaged,
+        isDevelopment: true,
+        bundlePath: "/Applications/T3 Code (Beta).app",
+      }),
+    ).toMatch(/packaged/);
+    expect(
+      forkUpdateTargetRejection({
+        ...packaged,
+        bundlePath: "/repo/apps/desktop/T3 Code (Beta).app",
+      }),
+    ).toMatch(/development/);
+    expect(
+      forkUpdateTargetRejection({
+        ...packaged,
+        parentWritable: false,
+        bundlePath: "/Applications/T3 Code (Beta).app",
+      }),
+    ).toMatch(/not writable/);
+  });
+});
+
+describe("helper argv", () => {
+  it("passes pid, dmg, app, and log as separate arguments", () => {
+    expect(
+      forkDmgInstallHelperArgs({
+        pid: 42,
+        dmgPath: "/tmp/update dir/app.dmg",
+        appPath: "/Applications/T3 Code (Beta).app",
+        logPath: "/Users/me/Library/Logs/T3CodeForkUpdater.log",
+      }),
+    ).toEqual([
+      "42",
+      "/tmp/update dir/app.dmg",
+      "/Applications/T3 Code (Beta).app",
+      "/Users/me/Library/Logs/T3CodeForkUpdater.log",
+    ]);
+  });
+});
