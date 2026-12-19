@@ -15,9 +15,11 @@ import {
 } from "~/browser/openFileInPreview";
 import * as previewRuntime from "~/browser/previewRuntime";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
 import {
   hostRightPanel,
   selectActiveRightPanelSurface,
+  selectThreadRightPanelState,
   useRightPanelStore,
 } from "~/rightPanelStore";
 import {
@@ -50,6 +52,7 @@ const snapshot: PreviewSessionSnapshot = {
 beforeEach(() => {
   resetPreviewStateForTests();
   useRightPanelStore.setState({ byThreadKey: {}, threadPanelVisibilityByThreadKey: {} });
+  usePreviewMiniPlayerStore.setState({ byThreadKey: {} });
   __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
 });
 
@@ -211,5 +214,77 @@ describe("openUrlInPreview from a link", () => {
     const state = readThreadPreviewState(threadRef);
     expect(state.activeTabId).toBe("tab-current");
     expect(Object.keys(state.sessions).toSorted()).toEqual(["tab-1", "tab-current"]);
+  });
+
+  it("refreshes an open browser float instead of opening the sidebar", async () => {
+    usePreviewMiniPlayerStore.getState().open(threadRef, browserMiniPlayerSource("tab-float"));
+    const openPreview = vi.fn(async () => AsyncResult.success({ ...snapshot, tabId: "tab-2" }));
+
+    await openUrlInPreview({ openPreview, threadRef, url: "https://example.com/" });
+
+    expect(openPreview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.not.objectContaining({ reuseExistingTab: false }),
+      }),
+    );
+    expect(usePreviewMiniPlayerStore.getState().byThreadKey["local:thread-1"]?.source).toEqual(
+      browserMiniPlayerSource("tab-2"),
+    );
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef).isOpen,
+    ).toBe(false);
+    expect(readThreadPreviewState(threadRef).activeTabId).toBe("tab-2");
+  });
+
+  it("keeps a reused tab in the float when the clicked URL matches", async () => {
+    usePreviewMiniPlayerStore.getState().open(threadRef, browserMiniPlayerSource("tab-1"));
+
+    await openUrlInPreview({
+      openPreview: async () => AsyncResult.success(snapshot),
+      threadRef,
+      url: "https://t3.chat/",
+    });
+
+    expect(usePreviewMiniPlayerStore.getState().byThreadKey["local:thread-1"]?.source).toEqual(
+      browserMiniPlayerSource("tab-1"),
+    );
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef).isOpen,
+    ).toBe(false);
+  });
+
+  it("opens the sidebar when no browser float is showing", async () => {
+    await openUrlInPreview({
+      openPreview: async () => AsyncResult.success(snapshot),
+      threadRef,
+      url: "https://t3.chat/",
+    });
+
+    expect(usePreviewMiniPlayerStore.getState().byThreadKey).toEqual({});
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef)?.id,
+    ).toBe("browser:tab-1");
+  });
+
+  it("refreshes the host float when a side chat link opens", async () => {
+    const sideChatRef = { ...threadRef, threadId: "side-chat" as ScopedThreadRef["threadId"] };
+    const unhost = hostRightPanel(sideChatRef, threadRef);
+    usePreviewMiniPlayerStore
+      .getState()
+      .open(threadRef, browserMiniPlayerSource("tab-side", sideChatRef.threadId));
+
+    await openUrlInPreview({
+      openPreview: async () => AsyncResult.success(snapshot),
+      threadRef: sideChatRef,
+      url: "https://t3.chat/",
+    });
+    unhost();
+
+    expect(usePreviewMiniPlayerStore.getState().byThreadKey["local:thread-1"]?.source).toEqual(
+      browserMiniPlayerSource("tab-1"),
+    );
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef).isOpen,
+    ).toBe(false);
   });
 });
