@@ -243,6 +243,11 @@ describe("CodeupPullRequestProvider", () => {
           ?.query.get("patchSetBizId"),
         "patch-source",
       );
+      assert.strictEqual(
+        server.sent.find((request) => request.path.endsWith("/checkRuns"))?.query.get("ref"),
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      );
+      assert.isTrue(change.mergeCapabilities.merge);
       assert.strictEqual(server.sent[0]?.token, "pt-env");
     }).pipe(Effect.provide(server.layer));
   });
@@ -485,7 +490,11 @@ describe("CodeupPullRequestProvider", () => {
         ],
       });
       const merge = server.sent.find((request) => request.path.endsWith("/merge"));
-      assert.deepStrictEqual(merge?.body, { mergeType: "no-fast-forward" });
+      assert.deepStrictEqual(merge?.body, {
+        mergeType: "no-fast-forward",
+        mergeMessage: "Merge !7 (feature -> master) via T3 Code\nReviewed-by: Bob",
+        removeSourceBranch: false,
+      });
       const review = server.sent.find((request) => request.path.endsWith("/review"));
       assert.deepStrictEqual(review?.body, {
         reviewOpinion: "PASS",
@@ -502,5 +511,208 @@ describe("CodeupPullRequestProvider", () => {
         "patch-source",
       );
     }).pipe(Effect.provide(server.layer));
+  });
+
+  it.effect("merges check runs with ciCheckList and keeps ci names on duplicates", () => {
+    const server = fakeCodeup({
+      [`GET ${central(repoPath)}`]: repository,
+      [`GET ${central(changePath)}`]: detail,
+      [`GET ${central(changePath)}/diffs/patches`]: patchSets,
+      [`GET ${central(changePath)}/ciCheckList`]: {
+        checkList: [{ taskName: "CI", state: "PASS", buildUrl: "https://flow/1" }],
+        check_runs: [
+          {
+            name: "embedded",
+            status: "completed",
+            conclusion: "success",
+            details_url: "https://flow/embedded",
+          },
+        ],
+      },
+      [`GET ${central(repoPath)}/checkRuns`]: {
+        result: [
+          {
+            name: "CI",
+            status: "completed",
+            conclusion: "failure",
+            detailsUrl: "https://flow/dup",
+          },
+          {
+            name: "scan",
+            status: "in_progress",
+            detailsUrl: "https://flow/scan",
+            output: { title: "scanning" },
+          },
+        ],
+      },
+      [`GET ${central(repoPath)}/compares`]: { diffs: [] },
+    });
+    return Effect.gen(function* () {
+      const provider = yield* CodeupPullRequestProvider.make;
+      const change = yield* provider.getChangeRequest(target);
+      assert.deepStrictEqual(
+        change.checks.map((check) => [check.name, check.status, check.url]),
+        [
+          ["CI", "success", "https://flow/1"],
+          ["embedded", "success", "https://flow/embedded"],
+          ["scan", "pending", "https://flow/scan"],
+        ],
+      );
+      assert.strictEqual(change.checksState, "pending");
+      assert.isFalse(change.mergeCapabilities.merge);
+    }).pipe(Effect.provide(server.layer));
+  });
+
+  it.effect("keeps checks when one check endpoint is missing", () => {
+    const missingRuns = fakeCodeup({
+      [`GET ${central(repoPath)}`]: repository,
+      [`GET ${central(changePath)}`]: detail,
+      [`GET ${central(changePath)}/diffs/patches`]: patchSets,
+      [`GET ${central(changePath)}/ciCheckList`]: {
+        checkList: [{ taskName: "CI", state: "PASS" }],
+      },
+      [`GET ${central(repoPath)}/compares`]: { diffs: [] },
+    });
+    const missingList = fakeCodeup({
+      [`GET ${central(repoPath)}`]: repository,
+      [`GET ${central(changePath)}`]: detail,
+      [`GET ${central(changePath)}/diffs/patches`]: patchSets,
+      [`GET ${central(repoPath)}/checkRuns`]: [
+        { name: "scan", status: "completed", conclusion: "success" },
+      ],
+      [`GET ${central(repoPath)}/compares`]: { diffs: [] },
+    });
+    return Effect.gen(function* () {
+      const fromList = yield* CodeupPullRequestProvider.make.pipe(
+        Effect.provide(missingRuns.layer),
+        Effect.flatMap((provider) => provider.getChangeRequest(target)),
+      );
+      assert.deepStrictEqual(
+        fromList.checks.map((check) => check.name),
+        ["CI"],
+      );
+      const fromRuns = yield* CodeupPullRequestProvider.make.pipe(
+        Effect.provide(missingList.layer),
+        Effect.flatMap((provider) => provider.getChangeRequest(target)),
+      );
+      assert.deepStrictEqual(
+        fromRuns.checks.map((check) => check.name),
+        ["scan"],
+      );
+    });
+  });
+
+  it.effect("deletes an unprotected source branch and keeps a protected one", () => {
+    const unprotected = fakeCodeup({
+      [`GET ${central(changePath)}`]: detail,
+      [`GET ${central(repoPath)}/protectedBranches`]: [],
+      [`POST ${central(changePath)}/merge`]: { result: true },
+    });
+    const protectedBranch = fakeCodeup({
+      [`GET ${central(changePath)}`]: detail,
+      [`GET ${central(repoPath)}/protectedBranches`]: { result: [{ branch: "feature" }] },
+      [`POST ${central(changePath)}/merge`]: { result: true },
+    });
+    const lookupFailed = fakeCodeup({
+      [`GET ${central(changePath)}`]: detail,
+      [`GET ${central(repoPath)}/protectedBranches`]: {
+        body: { errorMessage: "nope" },
+        status: 500,
+      },
+      [`POST ${central(changePath)}/merge`]: { result: true },
+    });
+    const gerrit = fakeCodeup({
+      [`GET ${central(changePath)}`]: { ...detail, sourceBranch: "refs/changes/7/head" },
+      [`POST ${central(changePath)}/merge`]: { result: true },
+    });
+    return Effect.gen(function* () {
+      const mergeBody = (server: ReturnType<typeof fakeCodeup>) =>
+        server.sent.find((request) => request.path.endsWith("/merge"))?.body;
+      yield* CodeupPullRequestProvider.make.pipe(
+        Effect.provide(unprotected.layer),
+        Effect.flatMap((provider) =>
+          provider.runAction({ ...target, action: "merge", mergeMethod: "merge" }),
+        ),
+      );
+      assert.strictEqual(
+        (mergeBody(unprotected) as { removeSourceBranch?: boolean }).removeSourceBranch,
+        true,
+      );
+      yield* CodeupPullRequestProvider.make.pipe(
+        Effect.provide(protectedBranch.layer),
+        Effect.flatMap((provider) =>
+          provider.runAction({ ...target, action: "merge", mergeMethod: "merge" }),
+        ),
+      );
+      assert.strictEqual(
+        (mergeBody(protectedBranch) as { removeSourceBranch?: boolean }).removeSourceBranch,
+        false,
+      );
+      yield* CodeupPullRequestProvider.make.pipe(
+        Effect.provide(lookupFailed.layer),
+        Effect.flatMap((provider) =>
+          provider.runAction({ ...target, action: "merge", mergeMethod: "merge" }),
+        ),
+      );
+      assert.strictEqual(
+        (mergeBody(lookupFailed) as { removeSourceBranch?: boolean }).removeSourceBranch,
+        false,
+      );
+      yield* CodeupPullRequestProvider.make.pipe(
+        Effect.provide(gerrit.layer),
+        Effect.flatMap((provider) =>
+          provider.runAction({ ...target, action: "merge", mergeMethod: "merge" }),
+        ),
+      );
+      assert.strictEqual(
+        (mergeBody(gerrit) as { removeSourceBranch?: boolean }).removeSourceBranch,
+        false,
+      );
+      assert.isUndefined(
+        gerrit.sent.find((request) => request.path.endsWith("/protectedBranches")),
+      );
+    });
+  });
+
+  it.effect("blocks merge while review or requirements are outstanding", () => {
+    const reviewRequired = fakeCodeup({
+      [`GET ${central(repoPath)}`]: repository,
+      [`GET ${central(changePath)}`]: {
+        ...detail,
+        reviewers: [{ username: "bob", name: "Bob", reviewOpinionStatus: "PENDING" }],
+      },
+      [`GET ${central(changePath)}/diffs/patches`]: patchSets,
+      [`GET ${central(changePath)}/ciCheckList`]: { checkList: [] },
+      [`GET ${central(repoPath)}/compares`]: { diffs: [] },
+    });
+    const requirements = fakeCodeup({
+      [`GET ${central(repoPath)}`]: repository,
+      [`GET ${central(changePath)}`]: {
+        ...detail,
+        allRequirementsPass: false,
+        checkList: {
+          requirementRuleItems: [{ itemType: "REVIEWER_APPROVED_CHECK", pass: false }],
+        },
+        reviewers: [],
+      },
+      [`GET ${central(changePath)}/diffs/patches`]: patchSets,
+      [`GET ${central(changePath)}/ciCheckList`]: { checkList: [] },
+      [`GET ${central(repoPath)}/compares`]: { diffs: [] },
+    });
+    return Effect.gen(function* () {
+      const pending = yield* CodeupPullRequestProvider.make.pipe(
+        Effect.provide(reviewRequired.layer),
+        Effect.flatMap((provider) => provider.getChangeRequest(target)),
+      );
+      assert.strictEqual(pending.reviewDecision, "review-required");
+      assert.isFalse(pending.mergeCapabilities.merge);
+      const blocked = yield* CodeupPullRequestProvider.make.pipe(
+        Effect.provide(requirements.layer),
+        Effect.flatMap((provider) => provider.getChangeRequest(target)),
+      );
+      assert.strictEqual(blocked.reviewDecision, "review-required");
+      assert.strictEqual(blocked.mergeability, "unknown");
+      assert.isFalse(blocked.mergeCapabilities.merge);
+    });
   });
 });

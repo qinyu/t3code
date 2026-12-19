@@ -52,6 +52,28 @@ export const CodeupChangeRequestDetail = Schema.Struct({
   author: Schema.optional(Schema.NullOr(CodeupActor)),
   reviewers: Schema.optional(Schema.Array(CodeupActor)),
   totalCommentCount: count,
+  checkList: Schema.optional(
+    Schema.Struct({
+      requirementRuleItems: Schema.optional(
+        Schema.Array(
+          Schema.Struct({
+            itemType: Schema.optional(Schema.String),
+            item_type: Schema.optional(Schema.String),
+            pass: flag,
+          }),
+        ),
+      ),
+      requirement_rule_items: Schema.optional(
+        Schema.Array(
+          Schema.Struct({
+            itemType: Schema.optional(Schema.String),
+            item_type: Schema.optional(Schema.String),
+            pass: flag,
+          }),
+        ),
+      ),
+    }),
+  ),
 });
 
 export const CodeupChangeRequestList = Schema.Union([
@@ -139,12 +161,47 @@ export const CodeupCiCheckItem = Schema.Struct({
   required: flag,
 });
 
+export const CodeupCheckRun = Schema.Struct({
+  name: Schema.optional(Schema.String),
+  status: Schema.optional(Schema.String),
+  conclusion: Schema.optional(Schema.String),
+  detailsUrl: Schema.optional(Schema.String),
+  details_url: Schema.optional(Schema.String),
+  output: Schema.optional(
+    Schema.Struct({
+      summary: Schema.optional(Schema.String),
+      title: Schema.optional(Schema.String),
+    }),
+  ),
+});
+
+export const CodeupCheckRunList = Schema.Union([
+  Schema.Array(CodeupCheckRun),
+  Schema.Struct({ result: Schema.Array(CodeupCheckRun) }),
+  Schema.Struct({ checkRuns: Schema.Array(CodeupCheckRun) }),
+  Schema.Struct({ check_runs: Schema.Array(CodeupCheckRun) }),
+  Schema.Struct({ data: Schema.Array(CodeupCheckRun) }),
+  Schema.Struct({ list: Schema.Array(CodeupCheckRun) }),
+]);
+
 export const CodeupCiCheckList = Schema.Struct({
   checkList: Schema.optional(Schema.Array(CodeupCiCheckItem)),
   check_list: Schema.optional(Schema.Array(CodeupCiCheckItem)),
   commitStatuses: Schema.optional(Schema.Array(CodeupCiCheckItem)),
   commit_statuses: Schema.optional(Schema.Array(CodeupCiCheckItem)),
+  checkRuns: Schema.optional(Schema.Array(CodeupCheckRun)),
+  check_runs: Schema.optional(Schema.Array(CodeupCheckRun)),
 });
+
+export const CodeupProtectedBranch = Schema.Struct({
+  branch: Schema.optional(Schema.String),
+  matches: Schema.optional(Schema.Array(Schema.String)),
+});
+
+export const CodeupProtectedBranchList = Schema.Union([
+  Schema.Array(CodeupProtectedBranch),
+  Schema.Struct({ result: Schema.Array(CodeupProtectedBranch) }),
+]);
 
 export const CodeupPlatformUser = Schema.Struct({
   name: Schema.optional(Schema.String),
@@ -212,6 +269,32 @@ export function ciChecksOf(
     ...(list.checkList ?? list.check_list ?? []),
     ...(list.commitStatuses ?? list.commit_statuses ?? []),
   ];
+}
+
+export function checkRunsOf(list: unknown): ReadonlyArray<typeof CodeupCheckRun.Type> {
+  if (Array.isArray(list)) return list as ReadonlyArray<typeof CodeupCheckRun.Type>;
+  if (list === null || typeof list !== "object") return [];
+  const record = list as {
+    readonly result?: ReadonlyArray<typeof CodeupCheckRun.Type>;
+    readonly checkRuns?: ReadonlyArray<typeof CodeupCheckRun.Type>;
+    readonly check_runs?: ReadonlyArray<typeof CodeupCheckRun.Type>;
+    readonly data?: ReadonlyArray<typeof CodeupCheckRun.Type>;
+    readonly list?: ReadonlyArray<typeof CodeupCheckRun.Type>;
+  };
+  return record.checkRuns ?? record.check_runs ?? record.result ?? record.data ?? record.list ?? [];
+}
+
+export function protectedBranchesOf(
+  list: unknown,
+): ReadonlyArray<typeof CodeupProtectedBranch.Type> {
+  if (Array.isArray(list)) return list as ReadonlyArray<typeof CodeupProtectedBranch.Type>;
+  if (list !== null && typeof list === "object" && "result" in list) {
+    const result = (list as { readonly result?: unknown }).result;
+    return Array.isArray(result)
+      ? (result as ReadonlyArray<typeof CodeupProtectedBranch.Type>)
+      : [];
+  }
+  return [];
 }
 
 function commentId(comment: typeof CodeupComment.Type): string {
@@ -411,16 +494,61 @@ export function mapIsDraft(input: {
   return input.workInProgress === true || input.status === "UNDER_DEV";
 }
 
+const REQUIREMENT_RULES = new Set([
+  "MERGE_CONFLICT_CHECK",
+  "REVIEWER_APPROVED_CHECK",
+  "CI_CHECK",
+  "DISCUSSION_CHECK",
+  "UNRESOLVED_COMMENT_CHECK",
+]);
+
+export function requirementRuleItems(
+  row: Pick<typeof CodeupChangeRequestDetail.Type, "checkList">,
+): ReadonlyArray<{ readonly itemType?: string | undefined; readonly pass?: boolean | undefined }> {
+  const items = row.checkList?.requirementRuleItems ?? row.checkList?.requirement_rule_items ?? [];
+  return items.map((item) => ({
+    itemType: item.itemType ?? item.item_type,
+    pass: item.pass,
+  }));
+}
+
+export function codeupRequirementsBlockMerge(
+  row: Pick<typeof CodeupChangeRequestDetail.Type, "allRequirementsPass" | "checkList">,
+): boolean {
+  if (row.allRequirementsPass === false) return true;
+  return requirementRuleItems(row).some(
+    (item) => item.pass === false && REQUIREMENT_RULES.has(item.itemType ?? ""),
+  );
+}
+
 export function mapMergeability(input: {
   readonly conflictCheckStatus?: string | undefined;
   readonly hasConflict?: boolean | undefined;
   readonly allRequirementsPass?: boolean | undefined;
   readonly status?: string | undefined;
+  readonly requirementItems?: ReadonlyArray<{
+    readonly itemType?: string | undefined;
+    readonly pass?: boolean | undefined;
+  }>;
 }): PullRequestMergeability {
-  if (input.hasConflict === true || input.conflictCheckStatus === "HAS_CONFLICT") {
+  if (
+    input.hasConflict === true ||
+    input.conflictCheckStatus === "HAS_CONFLICT" ||
+    input.requirementItems?.some(
+      (item) => item.itemType === "MERGE_CONFLICT_CHECK" && item.pass === false,
+    )
+  ) {
     return "conflicting";
   }
   if (input.conflictCheckStatus === "CHECKING") return "unknown";
+  if (
+    input.allRequirementsPass === false ||
+    input.requirementItems?.some(
+      (item) => item.pass === false && REQUIREMENT_RULES.has(item.itemType ?? ""),
+    )
+  ) {
+    return "unknown";
+  }
   if (input.status === "TO_BE_MERGED" && input.allRequirementsPass === true) return "mergeable";
   if (input.conflictCheckStatus === "NO_CONFLICT" || input.hasConflict === false) {
     return "mergeable";
@@ -432,12 +560,21 @@ export function mapReviewDecision(
   reviewers:
     | ReadonlyArray<{ readonly reviewOpinionStatus?: string | null | undefined }>
     | undefined,
+  requirementItems?: ReadonlyArray<{
+    readonly itemType?: string | undefined;
+    readonly pass?: boolean | undefined;
+  }>,
 ): PullRequestReviewDecision | null {
-  if (!reviewers || reviewers.length === 0) return null;
-  if (reviewers.some((reviewer) => reviewer.reviewOpinionStatus === "NOT_PASS")) {
+  if (reviewers?.some((reviewer) => reviewer.reviewOpinionStatus === "NOT_PASS")) {
     return "changes-requested";
   }
-  return reviewers.some((reviewer) => reviewer.reviewOpinionStatus === "PASS") ? "approved" : null;
+  const reviewRule = requirementItems?.find((item) => item.itemType === "REVIEWER_APPROVED_CHECK");
+  const approved = reviewers?.some((reviewer) => reviewer.reviewOpinionStatus === "PASS") === true;
+  if (reviewRule?.pass === false || ((reviewers?.length ?? 0) > 0 && !approved)) {
+    return "review-required";
+  }
+  if (approved || reviewRule?.pass === true) return "approved";
+  return null;
 }
 
 export function mapActor(
@@ -517,9 +654,93 @@ export function mapCiCheck(input: {
     name: input.taskName ?? input.context ?? "check",
     status: mapCheckStatus(input.state),
     description: input.description ?? null,
-    url: input.buildUrl ?? input.targetUrl ?? null,
+    url: publicHttpUrl(input.buildUrl ?? input.targetUrl),
     ...(input.required === undefined ? {} : { required: input.required }),
   };
+}
+
+function publicHttpUrl(value: string | undefined): string | null {
+  const url = value?.trim() ?? "";
+  return url.startsWith("https://") || url.startsWith("http://") ? url : null;
+}
+
+const CHECK_RUN_CONCLUSION: Readonly<Record<string, PullRequestCheck["status"]>> = {
+  success: "success",
+  failure: "failure",
+  timed_out: "failure",
+  cancelled: "cancelled",
+  neutral: "neutral",
+  skipped: "skipped",
+};
+
+export function mapCheckRun(input: typeof CodeupCheckRun.Type): PullRequestCheck {
+  const status = (input.status ?? "").toLowerCase();
+  const conclusion = (input.conclusion ?? "").toLowerCase();
+  const mapped =
+    status === "queued" || status === "in_progress"
+      ? "pending"
+      : (CHECK_RUN_CONCLUSION[conclusion] ?? "pending");
+  return {
+    name: input.name?.trim() || "check",
+    status: mapped,
+    description: input.output?.summary?.trim() || input.output?.title?.trim() || null,
+    url: publicHttpUrl(input.detailsUrl ?? input.details_url),
+  };
+}
+
+export function mergeChecks(
+  primary: ReadonlyArray<PullRequestCheck>,
+  extra: ReadonlyArray<PullRequestCheck>,
+): ReadonlyArray<PullRequestCheck> {
+  const seen = new Set(primary.map((check) => check.name));
+  return [...primary, ...extra.filter((check) => !seen.has(check.name))];
+}
+
+export function deletableSourceBranch(branch: string): boolean {
+  const name = branch.trim();
+  return name !== "" && name !== "HEAD" && !name.startsWith("refs/changes/");
+}
+
+function branchRuleMatches(pattern: string, branch: string): boolean {
+  if (pattern === branch) return true;
+  if (!pattern.includes("*") && !pattern.includes("?")) return false;
+  const escaped = pattern
+    .replace(/[.+^${}()|[\]\\]/gu, "\\$&")
+    .replaceAll("*", ".*")
+    .replaceAll("?", ".");
+  return new RegExp(`^${escaped}$`, "u").test(branch);
+}
+
+export function sourceBranchProtected(
+  rules: ReadonlyArray<typeof CodeupProtectedBranch.Type>,
+  branch: string,
+): boolean {
+  return rules.some(
+    (rule) =>
+      (rule.branch !== undefined && branchRuleMatches(rule.branch, branch)) ||
+      (rule.matches ?? []).includes(branch),
+  );
+}
+
+export function codeupMergeMessage(input: {
+  readonly localId: number;
+  readonly sourceBranch: string;
+  readonly targetBranch: string;
+  readonly reviewers?:
+    | ReadonlyArray<{
+        readonly reviewOpinionStatus?: string | null | undefined;
+        readonly name?: string | null | undefined;
+        readonly username?: string | null | undefined;
+      }>
+    | undefined;
+}): string {
+  const message = `Merge !${input.localId} (${input.sourceBranch} -> ${input.targetBranch}) via T3 Code`;
+  const reviewed = (input.reviewers ?? []).flatMap((reviewer) => {
+    if (reviewer.reviewOpinionStatus !== "PASS") return [];
+    const name = reviewer.name?.trim() || reviewer.username?.trim();
+    return name ? [name] : [];
+  });
+  return reviewed.length === 0 ? message : `${message}\nReviewed-by: ${reviewed.join(", ")}`;
 }
 
 export function mapMergeType(

@@ -24,26 +24,33 @@ import * as CodeupCredentials from "./CodeupCredentials.ts";
 import {
   CodeupChangeRequestDetail,
   CodeupChangeRequestList,
+  CodeupCheckRunList,
   CodeupCiCheckList,
   CodeupCommentList,
   CodeupCompare,
   CodeupPatchSet,
   CodeupPatchSetList,
+  CodeupProtectedBranchList,
   CodeupRepository,
   changeRequestHeadSha,
   changeRequestSourceBranch,
   changeRequestStatus,
   changeRequestUrl,
+  checkRunsOf,
   ciChecksOf,
+  codeupMergeMessage,
+  codeupRequirementsBlockMerge,
   compareDiffStat,
   comparePatch,
   decodeCodeupPlatformUserJson,
+  deletableSourceBranch,
   latestSourcePatchSet,
   latestTargetPatchSet,
   listPageNumber,
   listRows,
   mapActor,
   mapChangeRequestState,
+  mapCheckRun,
   mapChecksState,
   mapCiCheck,
   mapComment,
@@ -54,9 +61,13 @@ import {
   mapReviewDecision,
   mapReviewThreads,
   mapReviewVerdict,
+  mergeChecks,
   platformUserLogin,
+  protectedBranchesOf,
   repositoryAllowsWrite,
   repositoryNumericId,
+  requirementRuleItems,
+  sourceBranchProtected,
   sourcePatchBizId,
   supportMergeFastForwardOnly,
 } from "./codeupChangeRequestJson.ts";
@@ -125,6 +136,7 @@ function toChangeRequest(
       conflictCheckStatus: row.conflictCheckStatus,
       hasConflict: row.hasConflict,
       allRequirementsPass: row.allRequirementsPass,
+      requirementItems: requirementRuleItems(row),
     }),
     additions: 0,
     deletions: 0,
@@ -135,7 +147,7 @@ function toChangeRequest(
       return login ? [login] : [];
     }),
     labels: [],
-    reviewDecision: mapReviewDecision(row.reviewers),
+    reviewDecision: mapReviewDecision(row.reviewers, requirementRuleItems(row)),
   };
 }
 
@@ -350,20 +362,88 @@ export const make = Effect.gen(function* () {
     return { revisions, complete: true as const };
   };
 
-  const listChecks = (input: PullRef) =>
-    listPatchSets(input).pipe(
-      Effect.flatMap((patchSets) => {
+  type SoftRead<A> =
+    | { readonly ok: true; readonly value: A | null }
+    | { readonly ok: false; readonly error: PullRequestProviderError };
+
+  const softRead = <A, I>(
+    operation: string,
+    request: Omit<CodeupApi.CodeupApiRequest, "operation">,
+    schema: Schema.Codec<A, I>,
+  ): Effect.Effect<SoftRead<A>> =>
+    readJson(operation, request, schema).pipe(
+      Effect.map((value): SoftRead<A> => ({ ok: true, value })),
+      Effect.catch((error) =>
+        error.reason === "not-found" || error.detail === "Codeup returned an unreadable response."
+          ? Effect.succeed<SoftRead<A>>({ ok: true, value: null })
+          : Effect.succeed<SoftRead<A>>({ ok: false, error }),
+      ),
+    );
+
+  const listChecks = (input: PullRef, headSha?: string) =>
+    Effect.all(
+      [listPatchSets(input), headSha === undefined ? getDetail(input) : Effect.succeed(null)],
+      { concurrency: 2 },
+    ).pipe(
+      Effect.flatMap(([patchSets, detail]) => {
         const bizId = sourcePatchBizId(patchSets);
-        if (bizId === null) return Effect.succeed([]);
-        return changeRequestPath(input, "/ciCheckList").pipe(
-          Effect.flatMap((path) =>
-            readJson(
-              "getChangeRequestChecks",
-              { host: input.host, path, query: { patchSetBizId: bizId } },
-              CodeupCiCheckList,
-            ),
-          ),
-          Effect.map((list) => ciChecksOf(list).map(mapCiCheck)),
+        const sha =
+          headSha?.trim() ||
+          (detail === null
+            ? ""
+            : (changeRequestHeadSha(detail, latestSourcePatchSet(patchSets)?.commitId) ?? ""));
+        const ci: Effect.Effect<
+          SoftRead<typeof CodeupCiCheckList.Type>,
+          PullRequestProviderError
+        > = bizId === null
+          ? Effect.succeed({ ok: true, value: null })
+          : changeRequestPath(input, "/ciCheckList").pipe(
+              Effect.flatMap((path) =>
+                softRead(
+                  "getChangeRequestChecks",
+                  { host: input.host, path, query: { patchSetBizId: bizId } },
+                  CodeupCiCheckList,
+                ),
+              ),
+            );
+        const runs: Effect.Effect<
+          SoftRead<typeof CodeupCheckRunList.Type>,
+          PullRequestProviderError
+        > = sha === ""
+          ? Effect.succeed({ ok: true, value: null })
+          : api
+              .repositoryPath({
+                host: input.host,
+                repository: input.repository,
+                suffix: "/checkRuns",
+              })
+              .pipe(
+                Effect.mapError(fail("getChangeRequestChecks")),
+                Effect.flatMap((path) =>
+                  softRead(
+                    "getChangeRequestChecks",
+                    { host: input.host, path, query: { ref: sha, page: 1, perPage: 100 } },
+                    CodeupCheckRunList,
+                  ),
+                ),
+              );
+        return Effect.all([ci, runs], { concurrency: 2 }).pipe(
+          Effect.flatMap(([ciResult, runResult]) => {
+            const fromList =
+              ciResult.ok && ciResult.value !== null
+                ? [
+                    ...ciChecksOf(ciResult.value).map(mapCiCheck),
+                    ...checkRunsOf(ciResult.value).map(mapCheckRun),
+                  ]
+                : [];
+            const fromRuns =
+              runResult.ok && runResult.value !== null
+                ? checkRunsOf(runResult.value).map(mapCheckRun)
+                : [];
+            if (!ciResult.ok && fromRuns.length === 0) return Effect.fail(ciResult.error);
+            if (!runResult.ok && fromList.length === 0) return Effect.fail(runResult.error);
+            return Effect.succeed(mergeChecks(fromList, fromRuns));
+          }),
         );
       }),
     );
@@ -492,21 +572,33 @@ export const make = Effect.gen(function* () {
       ).pipe(Effect.map((rows) => rows.flatMap((row) => (row.ok ? [row.stat] : [])))),
 
     getChangeRequestChecks: (input) =>
-      Effect.all([getDetail(input), listChecks(input)], { concurrency: 2 }).pipe(
-        Effect.map(([detail, checks]) => ({
-          state: mapChangeRequestState(changeRequestStatus(detail)),
-          checks,
-        })),
+      getDetail(input).pipe(
+        Effect.flatMap((detail) =>
+          listChecks(input, changeRequestHeadSha(detail)).pipe(
+            Effect.map((checks) => ({
+              state: mapChangeRequestState(changeRequestStatus(detail)),
+              checks,
+            })),
+          ),
+        ),
       ),
 
     getChangeRequest: (input) =>
-      Effect.all(
-        [getDetail(input), listChecks(input), resolveRepository(input), listPatchSets(input)],
-        { concurrency: 4 },
-      ).pipe(
-        Effect.flatMap(([detail, checks, repository, patchSets]) =>
-          getCompare(input, detail, { patchSets }).pipe(
-            Effect.map((compare): ProviderChangeRequestDetail => {
+      Effect.all([getDetail(input), resolveRepository(input), listPatchSets(input)], {
+        concurrency: 3,
+      }).pipe(
+        Effect.flatMap(([detail, repository, patchSets]) =>
+          Effect.all(
+            [
+              listChecks(
+                input,
+                changeRequestHeadSha(detail, latestSourcePatchSet(patchSets)?.commitId),
+              ),
+              getCompare(input, detail, { patchSets }),
+            ],
+            { concurrency: 2 },
+          ).pipe(
+            Effect.map(([checks, compare]): ProviderChangeRequestDetail => {
               const change = toChangeRequest(input.host, input.repository, detail);
               const ffOnly = supportMergeFastForwardOnly(detail) === true;
               const stats = compareDiffStat(compare);
@@ -514,6 +606,15 @@ export const make = Effect.gen(function* () {
                 detail,
                 latestSourcePatchSet(patchSets)?.commitId,
               );
+              const reviewDecision = change.reviewDecision;
+              const checksState = mapChecksState(checks);
+              const mergeReady =
+                change.mergeability === "mergeable" &&
+                !codeupRequirementsBlockMerge(detail) &&
+                reviewDecision !== "review-required" &&
+                reviewDecision !== "changes-requested" &&
+                checksState !== "pending" &&
+                checksState !== "failing";
               return {
                 ...change,
                 ...stats,
@@ -526,12 +627,12 @@ export const make = Effect.gen(function* () {
                   return actor ? [actor] : [];
                 }),
                 checks,
-                checksState: mapChecksState(checks),
+                checksState,
                 mergeCapabilities: {
-                  merge: true,
-                  squash: !ffOnly,
-                  rebase: !ffOnly,
-                  "fast-forward": true,
+                  merge: mergeReady,
+                  squash: mergeReady && !ffOnly,
+                  rebase: mergeReady && !ffOnly,
+                  "fast-forward": mergeReady,
                 },
                 viewerPermissions: codeupViewerPermissions(
                   repositoryAllowsWrite(repository.accessLevel),
@@ -619,22 +720,55 @@ export const make = Effect.gen(function* () {
       return Effect.gen(function* () {
         const detail = input.action === "merge" ? yield* getDetail(input) : undefined;
         const path = yield* changeRequestPath(input, actionPath);
+        let mergeBody:
+          | {
+              readonly mergeType: string;
+              readonly mergeMessage: string;
+              readonly removeSourceBranch: boolean;
+            }
+          | undefined;
+        if (input.action === "merge" && detail !== undefined) {
+          const sourceBranch = changeRequestSourceBranch(detail);
+          let removeSourceBranch = false;
+          if (deletableSourceBranch(sourceBranch)) {
+            const rules = yield* api
+              .repositoryPath({
+                host: input.host,
+                repository: input.repository,
+                suffix: "/protectedBranches",
+              })
+              .pipe(
+                Effect.mapError(fail("runAction")),
+                Effect.flatMap((protectedPath) =>
+                  readJson(
+                    "runAction",
+                    { host: input.host, path: protectedPath },
+                    CodeupProtectedBranchList,
+                  ),
+                ),
+                Effect.map(protectedBranchesOf),
+                Effect.orElseSucceed(() => null),
+              );
+            removeSourceBranch = rules !== null && !sourceBranchProtected(rules, sourceBranch);
+          }
+          mergeBody = {
+            mergeType: mapMergeType(input.mergeMethod, supportMergeFastForwardOnly(detail)),
+            mergeMessage: codeupMergeMessage({
+              localId: input.number,
+              sourceBranch,
+              targetBranch: detail.targetBranch,
+              reviewers: detail.reviewers,
+            }),
+            removeSourceBranch,
+          };
+        }
         yield* api
           .request({
             host: input.host,
             operation: "runAction",
             method: "POST",
             path,
-            ...(input.action === "merge"
-              ? {
-                  body: {
-                    mergeType: mapMergeType(
-                      input.mergeMethod,
-                      detail ? supportMergeFastForwardOnly(detail) : undefined,
-                    ),
-                  },
-                }
-              : {}),
+            ...(mergeBody === undefined ? {} : { body: mergeBody }),
           })
           .pipe(Effect.mapError(fail("runAction")));
         const refreshed = yield* getDetail(input);

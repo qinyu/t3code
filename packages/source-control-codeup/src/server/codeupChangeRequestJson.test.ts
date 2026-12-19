@@ -11,12 +11,20 @@ import {
   latestTargetPatchSet,
   listPageNumber,
   mapChangeRequestState,
+  checkRunsOf,
+  codeupMergeMessage,
+  codeupRequirementsBlockMerge,
+  deletableSourceBranch,
+  mapCheckRun,
   mapChecksState,
   mapCiCheck,
   mapIsDraft,
   mapMergeability,
   mapMergeType,
   mapReviewDecision,
+  mergeChecks,
+  requirementRuleItems,
+  sourceBranchProtected,
   mapReviewThreads,
   mapReviewVerdict,
   platformUserLogin,
@@ -61,6 +69,21 @@ describe("codeupChangeRequestJson", () => {
       "mergeable",
     );
     expect(mapMergeability({ conflictCheckStatus: "CHECKING" })).toBe("unknown");
+    expect(
+      mapMergeability({ conflictCheckStatus: "NO_CONFLICT", allRequirementsPass: false }),
+    ).toBe("unknown");
+    expect(
+      mapMergeability({
+        conflictCheckStatus: "NO_CONFLICT",
+        requirementItems: [{ itemType: "MERGE_CONFLICT_CHECK", pass: false }],
+      }),
+    ).toBe("conflicting");
+    expect(
+      mapMergeability({
+        conflictCheckStatus: "NO_CONFLICT",
+        requirementItems: [{ itemType: "CI_CHECK", pass: false }],
+      }),
+    ).toBe("unknown");
   });
 
   it("maps reviewer opinions onto review decisions", () => {
@@ -69,6 +92,36 @@ describe("codeupChangeRequestJson", () => {
       mapReviewDecision([{ reviewOpinionStatus: "PASS" }, { reviewOpinionStatus: "NOT_PASS" }]),
     ).toBe("changes-requested");
     expect(mapReviewDecision([])).toBeNull();
+    expect(mapReviewDecision([{ reviewOpinionStatus: "PENDING" }])).toBe("review-required");
+    expect(mapReviewDecision([], [{ itemType: "REVIEWER_APPROVED_CHECK", pass: false }])).toBe(
+      "review-required",
+    );
+    expect(mapReviewDecision([], [{ itemType: "REVIEWER_APPROVED_CHECK", pass: true }])).toBe(
+      "approved",
+    );
+  });
+
+  it("reads requirement rules and blocks merge until they pass", () => {
+    const row = {
+      checkList: {
+        requirement_rule_items: [
+          { item_type: "CI_CHECK", pass: false },
+          { itemType: "DISCUSSION_CHECK", pass: true },
+        ],
+      },
+    };
+    expect(requirementRuleItems(row)).toEqual([
+      { itemType: "CI_CHECK", pass: false },
+      { itemType: "DISCUSSION_CHECK", pass: true },
+    ]);
+    expect(codeupRequirementsBlockMerge({ allRequirementsPass: true, ...row })).toBe(true);
+    expect(codeupRequirementsBlockMerge({ allRequirementsPass: false })).toBe(true);
+    expect(
+      codeupRequirementsBlockMerge({
+        allRequirementsPass: true,
+        checkList: { requirementRuleItems: [{ itemType: "CI_CHECK", pass: true }] },
+      }),
+    ).toBe(false);
   });
 
   it("maps CI check rows and aggregate check state", () => {
@@ -98,12 +151,71 @@ describe("codeupChangeRequestJson", () => {
     expect(mapChecksState([pass, mapCiCheck({ taskName: "skip", state: "SKIPPED" })])).toBe(
       "passing",
     );
+    expect(mapCiCheck({ taskName: "local", state: "PASS", buildUrl: "file:///tmp/log" }).url).toBe(
+      null,
+    );
     expect(
       ciChecksOf({
         check_list: [{ taskName: "build", state: "PASS" }],
         commit_statuses: [{ context: "lint", state: "success" }],
       }),
     ).toHaveLength(2);
+  });
+
+  it("maps check runs, dedupes names, and builds the merge message", () => {
+    expect(checkRunsOf([{ name: "build" }])).toHaveLength(1);
+    expect(checkRunsOf({ result: [{ name: "build" }] })).toHaveLength(1);
+    expect(checkRunsOf({ checkRuns: [{ name: "build" }] })).toHaveLength(1);
+    expect(checkRunsOf({ check_runs: [{ name: "build" }] })).toHaveLength(1);
+    expect(checkRunsOf({ data: [{ name: "build" }] })).toHaveLength(1);
+    expect(checkRunsOf({ list: [{ name: "build" }] })).toHaveLength(1);
+    expect(
+      mapCheckRun({
+        name: "build",
+        status: "completed",
+        conclusion: "success",
+        detailsUrl: "https://flow.example/1",
+        output: { summary: "ok", title: "Build" },
+      }),
+    ).toMatchObject({
+      name: "build",
+      status: "success",
+      url: "https://flow.example/1",
+      description: "ok",
+    });
+    expect(mapCheckRun({ name: "build", status: "queued" }).status).toBe("pending");
+    expect(mapCheckRun({ name: "build", status: "in_progress" }).status).toBe("pending");
+    expect(
+      mapCheckRun({ name: "build", status: "completed", conclusion: "timed_out" }).status,
+    ).toBe("failure");
+    expect(mapCheckRun({ name: "build", status: "completed", conclusion: "skipped" }).status).toBe(
+      "skipped",
+    );
+    expect(mapCheckRun({ name: "build", status: "mystery" }).status).toBe("pending");
+    expect(
+      mergeChecks(
+        [mapCiCheck({ taskName: "build", state: "PASS" })],
+        [mapCheckRun({ name: "build", status: "completed", conclusion: "failure" })],
+      ),
+    ).toEqual([expect.objectContaining({ name: "build", status: "success" })]);
+    expect(deletableSourceBranch("feature")).toBe(true);
+    expect(deletableSourceBranch("refs/changes/7/head")).toBe(false);
+    expect(deletableSourceBranch("")).toBe(false);
+    expect(sourceBranchProtected([{ branch: "feature" }], "feature")).toBe(true);
+    expect(sourceBranchProtected([{ branch: "release/*" }], "release/1")).toBe(true);
+    expect(sourceBranchProtected([{ matches: ["feature"] }], "feature")).toBe(true);
+    expect(sourceBranchProtected([{ branch: "master" }], "feature")).toBe(false);
+    expect(
+      codeupMergeMessage({
+        localId: 7,
+        sourceBranch: "feature",
+        targetBranch: "master",
+        reviewers: [
+          { reviewOpinionStatus: "PASS", name: "Bob" },
+          { reviewOpinionStatus: "NOT_PASS", name: "Eve" },
+        ],
+      }),
+    ).toBe("Merge !7 (feature -> master) via T3 Code\nReviewed-by: Bob");
   });
 
   it("maps merge methods, preferring ff-only when the repository requires it", () => {

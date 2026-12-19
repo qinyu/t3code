@@ -22130,5 +22130,15 @@
   "4b0d04596075e4c8": "所有仓库都使用默认账户。添加覆盖即可为某个所有者或仓库使用其他登录账户。",
   "1c62629150f90c20": "此所有者的所有仓库",
   "d474542c17ada902": "添加覆盖",
-  "8077d6efcae6cf94": "正在加载 issues"
+  "8077d6efcae6cf94": "正在加载 issues",
+  "bfbe6ab62933b0c3": "Approve this merge request",
+  "4bd6520ed23381dd": "This keeps a merge commit (no-fast-forward) and deletes the source branch when it is unprotected.",
+  "e1609479ef833e4e": "Conflicts",
+  "ce842ccff041ccd7": "Needs +1",
+  "70450f976f95d20f": "Not ready",
+  "4be8b912407d8048": "Refresh merge request status",
+  "96302446fa7ea032": "Open the check report",
+  "4ad9c747ac74f6b6": "Report",
+  "d86e0aa93bd34c71": "Approve this merge request?",
+  "3cb311f7abef7d2c": "This submits +1. The same account does not add a second approval."
 }
