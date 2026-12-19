@@ -259,3 +259,23 @@ export function previewUrlsMatch(left: string, right: string): boolean {
     return left === right;
   }
 }
+
+/** True when the open URL matches the tab's current page or the URL that opened it. */
+export function previewOpenUrlMatches(input: {
+  readonly url: string;
+  readonly currentUrl?: string;
+  readonly requestedUrl?: string;
+}): boolean {
+  if (input.currentUrl !== undefined && previewUrlsMatch(input.currentUrl, input.url)) return true;
+  if (input.requestedUrl !== undefined && previewUrlsMatch(input.requestedUrl, input.url))
+    return true;
+  return false;
+}
+
+/** A requester must not take a tab another active owner still holds. */
+export function previewReuseBlockedByOwner(
+  requester: string | undefined,
+  owner: string | undefined,
+): boolean {
+  return requester !== undefined && owner !== undefined && owner !== requester;
+}

@@ -17,7 +17,8 @@ import {
   isPreviewUrlNormalizationError,
   newPreviewTabId,
   normalizePreviewUrl,
-  previewUrlsMatch,
+  previewOpenUrlMatches,
+  previewReuseBlockedByOwner,
 } from "@t3tools/shared/preview";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -116,9 +117,17 @@ const findReusablePreviewSession = (
   let match: PreviewSessionState | undefined;
   for (const session of sessionsForThread(state, threadId)) {
     const current = snapshotUrl(session.snapshot);
-    if (current === undefined || !previewUrlsMatch(current, url)) continue;
-    const owner = session.snapshot.automationOwner;
-    if (automationOwner !== undefined && owner !== undefined && owner !== automationOwner) continue;
+    if (
+      !previewOpenUrlMatches({
+        url,
+        ...(current === undefined ? {} : { currentUrl: current }),
+        ...(session.snapshot.requestedUrl === undefined
+          ? {}
+          : { requestedUrl: session.snapshot.requestedUrl }),
+      })
+    )
+      continue;
+    if (previewReuseBlockedByOwner(automationOwner, session.snapshot.automationOwner)) continue;
     if (match === undefined || session.snapshot.updatedAt >= match.snapshot.updatedAt)
       match = session;
   }
@@ -237,6 +246,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
           : {}),
         ...(input.reveal === undefined ? {} : { reveal: input.reveal }),
         ...(input.openerTabId === undefined ? {} : { openerTabId: input.openerTabId }),
+        ...(normalizedUrl === undefined ? {} : { requestedUrl: normalizedUrl }),
         updatedAt,
       };
       return yield* SynchronizedRef.modifyEffect(stateRef, (state) =>
@@ -249,7 +259,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
               input.automationOwner,
             );
             if (existing) {
-              if (input.reveal !== true) return [existing.snapshot, state] as const;
+              if (input.reveal === false) return [existing.snapshot, state] as const;
               const revealed: PreviewSessionSnapshot = {
                 ...existing.snapshot,
                 reveal: true,
@@ -313,6 +323,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
           canGoBack: input.canGoBack,
           canGoForward: input.canGoForward,
           viewport: session.snapshot.viewport ?? FILL_PREVIEW_VIEWPORT,
+          ...(input.requestedUrl === undefined ? {} : { requestedUrl: input.requestedUrl }),
           updatedAt,
         };
         const emit: PreviewEventDraft =

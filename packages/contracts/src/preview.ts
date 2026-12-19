@@ -192,6 +192,8 @@ export const PreviewSessionSnapshot = Schema.Struct({
   revealRequest: Schema.optional(Schema.Struct({ id: Schema.String, force: Schema.Boolean })),
   /** The tab whose page opened this one as a popup; clients return to it when the popup closes. */
   openerTabId: Schema.optional(PreviewTabId),
+  /** Last URL this tab was asked to open; kept across redirects so a later open can reuse it. */
+  requestedUrl: Schema.optional(Schema.String),
   updatedAt: Schema.String,
 });
 export type PreviewSessionSnapshot = typeof PreviewSessionSnapshot.Type;
@@ -215,6 +217,7 @@ export const PreviewReportStatusInput = Schema.Struct({
   navStatus: PreviewNavStatus,
   canGoBack: Schema.Boolean,
   canGoForward: Schema.Boolean,
+  requestedUrl: Schema.optional(Schema.String),
 });
 export type PreviewReportStatusInput = typeof PreviewReportStatusInput.Type;
 

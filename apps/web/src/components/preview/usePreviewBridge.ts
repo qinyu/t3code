@@ -190,6 +190,7 @@ export function buildReportInput(args: {
     tabId,
     canGoBack: state.canGoBack,
     canGoForward: state.canGoForward,
+    ...(state.requestedUrl === undefined ? {} : { requestedUrl: state.requestedUrl }),
   };
   return {
     input: {

@@ -55,7 +55,11 @@ import { AgentScope, agentScopeLauncherScript } from "@t3tools/shared/AgentScope
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { appLinkUrl } from "@t3tools/shared/appLinks";
-import { normalizePreviewUrl, previewUrlsMatch } from "@t3tools/shared/preview";
+import {
+  normalizePreviewUrl,
+  previewOpenUrlMatches,
+  previewUrlsMatch,
+} from "@t3tools/shared/preview";
 import { resolvePreviewViewport } from "@t3tools/shared/previewViewport";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -2150,8 +2154,12 @@ const make = Effect.gen(function* () {
     const candidates = sessions
       .filter((session) => {
         if (session.runtime !== undefined && session.runtime !== "server") return false;
-        if (session.navStatus._tag === "Idle") return false;
-        return previewUrlsMatch(session.navStatus.url, url);
+        if (session.navStatus._tag === "Idle" && session.requestedUrl === undefined) return false;
+        return previewOpenUrlMatches({
+          url,
+          ...(session.navStatus._tag === "Idle" ? {} : { currentUrl: session.navStatus.url }),
+          ...(session.requestedUrl === undefined ? {} : { requestedUrl: session.requestedUrl }),
+        });
       })
       .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
     for (const session of candidates) {

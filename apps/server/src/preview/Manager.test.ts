@@ -238,6 +238,7 @@ it.layer(layer)("PreviewManager", (it) => {
       const first = yield* manager.open({ threadId, url: "localhost:5173" });
       const reused = yield* manager.open({ threadId, url: "http://localhost:5173/" });
       expect(reused.tabId).toBe(first.tabId);
+      expect(reused.reveal).toBe(true);
       expect((yield* manager.list({ threadId })).sessions).toHaveLength(1);
 
       const forced = yield* manager.open({
@@ -290,6 +291,60 @@ it.layer(layer)("PreviewManager", (it) => {
         automationOwner: "agent-b",
       });
       expect(isolated.tabId).not.toBe(owned.tabId);
+    }),
+  );
+
+  it.effect("reuses a tab after a redirect when the original URL is opened again", () =>
+    Effect.gen(function* () {
+      const threadId = freshThreadId();
+      const manager = yield* PreviewManager.PreviewManager;
+      const first = yield* manager.open({
+        threadId,
+        url: "https://example.com/mr/178",
+        reveal: true,
+      });
+      yield* manager.reportStatus({
+        threadId,
+        tabId: first.tabId,
+        navStatus: {
+          _tag: "Success",
+          url: "https://login.example.com/?next=https%3A%2F%2Fexample.com%2Fmr%2F178",
+          title: "Sign in",
+        },
+        canGoBack: true,
+        canGoForward: false,
+      });
+
+      const reused = yield* manager.open({
+        threadId,
+        url: "https://example.com/mr/178",
+        reveal: true,
+      });
+      expect(reused.tabId).toBe(first.tabId);
+      expect(reused.reveal).toBe(true);
+      expect((yield* manager.list({ threadId })).sessions).toHaveLength(1);
+    }),
+  );
+
+  it.effect("updates requestedUrl when the address bar navigates to a new page", () =>
+    Effect.gen(function* () {
+      const threadId = freshThreadId();
+      const manager = yield* PreviewManager.PreviewManager;
+      const first = yield* manager.open({ threadId, url: "https://example.com/mr/178" });
+      yield* manager.reportStatus({
+        threadId,
+        tabId: first.tabId,
+        navStatus: { _tag: "Success", url: "https://example.com/docs", title: "Docs" },
+        requestedUrl: "https://example.com/docs",
+        canGoBack: true,
+        canGoForward: false,
+      });
+
+      const original = yield* manager.open({ threadId, url: "https://example.com/mr/178" });
+      expect(original.tabId).not.toBe(first.tabId);
+
+      const reusedDocs = yield* manager.open({ threadId, url: "https://example.com/docs" });
+      expect(reusedDocs.tabId).toBe(first.tabId);
     }),
   );
 });
