@@ -77,11 +77,15 @@ export function isAllowedForkUpdateUrl(raw: string): boolean {
   );
 }
 
-function forkReleaseVersion(tagName: string): string {
+export function forkReleaseVersion(tagName: string): string {
   return tagName
     .trim()
     .replace(/^v/u, "")
     .replace(/-codeup$/u, "");
+}
+
+export function forkOfferIsNewerThanBuild(offerVersion: string, releaseTag: string): boolean {
+  return compareSemverVersions(offerVersion, forkReleaseVersion(releaseTag)) > 0;
 }
 
 function isForkCodeupTag(tagName: string): boolean {
@@ -104,10 +108,25 @@ function isWindowsX64NsisName(name: string): boolean {
   );
 }
 
-export function forkUpdatesSupportedOn(platform: string, arch: string): boolean {
+function forkUpdatesSupportedOn(platform: string, arch: string): boolean {
   if (platform === "darwin") return arch === "arm64";
   if (platform === "win32") return arch === "x64";
   return false;
+}
+
+export function shouldUseForkUpdates(
+  config: ForkUpdateBuildConfig | null,
+  mockUpdates: boolean,
+  feedUrl: string | undefined,
+  platform: string,
+  arch: string,
+): boolean {
+  return (
+    config !== null &&
+    !mockUpdates &&
+    feedUrl === undefined &&
+    forkUpdatesSupportedOn(platform, arch)
+  );
 }
 
 function forkUpdateAssetMatches(name: string, platform: string, arch: string): boolean {

@@ -1,5 +1,11 @@
 {
   "a412efdadf33bfca": "Este modelo aceita áudio. Você pode ativar o áudio original nas configurações de voz.",
+  "a33a2febe98283b9": [["repository"], " ", ["tag"]],
+  "7af1b49bc6b7d7d8": [
+    "Unofficial Codeup build. Updates come from ",
+    ["repository"],
+    " *-codeup prereleases."
+  ],
   "86e2b95d33827ca8": "Configurações de voz",
   "fb3692e31c480e22": "Gravar áudio",
   "e5b62c3f63ffccc9": "Anexe a gravação sem transcrevê-la quando o modelo aceitar áudio.",

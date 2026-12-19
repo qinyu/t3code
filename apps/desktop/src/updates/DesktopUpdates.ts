@@ -53,7 +53,11 @@ import {
   quitAfterForkInstall,
   readForkUpdateBuildConfig,
 } from "./forkDmgUpdater.ts";
-import { forkUpdatesSupportedOn, type ForkDmgOffer } from "./forkDmgUpdate.ts";
+import {
+  forkOfferIsNewerThanBuild,
+  shouldUseForkUpdates,
+  type ForkDmgOffer,
+} from "./forkDmgUpdate.ts";
 import {
   normalizeDesktopUpdateReleaseNotes,
   releaseNotesOfOfferedVersion,
@@ -531,12 +535,13 @@ export const make = Effect.gen(function* () {
     (feed) => feed.provider === "github" && feed.owner === "pingdotgg" && feed.repo === "t3code",
   );
   const forkUpdateConfig = readForkUpdateBuildConfig();
-  const forkUpdatesEnabled =
-    forkUpdateConfig !== null &&
-    Option.isNone(appUpdateYmlConfig) &&
-    !mockUpdates &&
-    policy.feedUrl === undefined &&
-    forkUpdatesSupportedOn(environment.platform, environment.runtimeInfo.appArch);
+  const forkUpdatesEnabled = shouldUseForkUpdates(
+    forkUpdateConfig,
+    mockUpdates,
+    policy.feedUrl,
+    environment.platform,
+    environment.runtimeInfo.appArch,
+  );
   // AUR also unpacks AppImages. Leave system-owned copies to their package manager.
   const userId = yield* HostProcess.UserId;
   const manualInstall =
@@ -586,8 +591,11 @@ export const make = Effect.gen(function* () {
   const offerable = (version: string, state: DesktopUpdateState) =>
     Ref.get(releaseFloorRef).pipe(
       Effect.map((floor) => {
-        if (desktopUpdateChannelOf(version) !== state.channel) return false;
+        if (!forkUpdatesEnabled && desktopUpdateChannelOf(version) !== state.channel) return false;
         if (Option.isSome(floor) && compareSemverVersions(version, floor.value) < 0) return false;
+        if (forkUpdatesEnabled && forkUpdateConfig !== null) {
+          return forkOfferIsNewerThanBuild(version, forkUpdateConfig.releaseTag);
+        }
         // Manual checks follow the saved track without a reinstall or a downgrade.
         if (manualInstall) return compareSemverVersions(version, environment.appVersion) > 0;
         return (
@@ -601,7 +609,12 @@ export const make = Effect.gen(function* () {
   const noOfferState = (state: DesktopUpdateState, checkedAt: string) =>
     Effect.map(Ref.get(releaseFloorRef), (floor) => {
       const buildChannel = desktopUpdateChannelOf(environment.appVersion);
-      if (manualInstall || Option.isSome(floor) || buildChannel === state.channel) {
+      if (
+        forkUpdatesEnabled ||
+        manualInstall ||
+        Option.isSome(floor) ||
+        buildChannel === state.channel
+      ) {
         return reduceDesktopUpdateStateOnNoUpdate(state, checkedAt);
       }
       const blocked = channelBlockedReason(buildChannel);
@@ -727,7 +740,7 @@ export const make = Effect.gen(function* () {
           try: () =>
             checkForkDmgUpdate({
               config: forkUpdateConfig,
-              currentVersion: environment.appVersion,
+              currentVersion: forkUpdateConfig.releaseTag,
               platform: environment.platform,
               arch: environment.runtimeInfo.appArch,
             }),
@@ -910,7 +923,7 @@ export const make = Effect.gen(function* () {
             try: () =>
               checkForkDmgUpdate({
                 config: forkUpdateConfig,
-                currentVersion: environment.appVersion,
+                currentVersion: forkUpdateConfig.releaseTag,
                 platform: environment.platform,
                 arch: environment.runtimeInfo.appArch,
               }),

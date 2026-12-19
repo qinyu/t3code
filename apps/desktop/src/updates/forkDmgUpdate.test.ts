@@ -3,6 +3,8 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   expectedSha256ForFile,
   forkDmgInstallHelperArgs,
+  forkOfferIsNewerThanBuild,
+  forkReleaseVersion,
   forkUpdateTargetRejection,
   forkWindowsNsisInstallDirectory,
   forkWindowsNsisInstallerArgs,
@@ -13,6 +15,7 @@ import {
   selectForkDmgOffer,
   selectForkUpdateOffer,
   sha256Matches,
+  shouldUseForkUpdates,
   type ForkGithubRelease,
 } from "./forkDmgUpdate.ts";
 
@@ -58,6 +61,17 @@ describe("fork DMG update selection", () => {
     expect(resolveForkUpdateBuildConfig("qinyu/t3code/extra", "v1-codeup")).toBeNull();
   });
 
+  it("uses the fork channel when the build is baked, even if an updater feed file remains", () => {
+    const config = resolveForkUpdateBuildConfig(
+      "qinyu/t3code",
+      "v0.1.18-nightly.20261219.6465-codeup",
+    );
+    expect(shouldUseForkUpdates(config, false, undefined, "darwin", "arm64")).toBe(true);
+    expect(shouldUseForkUpdates(config, false, undefined, "win32", "x64")).toBe(true);
+    expect(shouldUseForkUpdates(null, false, undefined, "darwin", "arm64")).toBe(false);
+    expect(shouldUseForkUpdates(config, true, undefined, "darwin", "arm64")).toBe(false);
+  });
+
   it("picks the newest *-codeup prerelease that ships an arm64 DMG", () => {
     const offer = selectForkDmgOffer(
       [
@@ -83,6 +97,34 @@ describe("fork DMG update selection", () => {
     );
     expect(offer?.tagName).toBe("v0.1.18-nightly.20261220.7000-codeup");
     expect(offer?.version).toBe("0.1.18-nightly.20261220.7000");
+  });
+
+  it("offers a newer *-codeup DMG and SHA256SUMS to the installed 0.1.17 Beta", () => {
+    const offer = selectForkDmgOffer([release("v0.1.18-nightly.20261220.7000-codeup")], "0.1.17");
+    expect(offer?.tagName).toBe("v0.1.18-nightly.20261220.7000-codeup");
+    expect(offer?.assetName.endsWith(".dmg")).toBe(true);
+    expect(offer?.sumsUrl.endsWith("/SHA256SUMS.txt")).toBe(true);
+  });
+
+  it("compares later nightlies against the baked release tag, not a stable app version", () => {
+    const offer = selectForkDmgOffer(
+      [release("v0.1.18-nightly.20261220.7000-codeup")],
+      "v0.1.18-nightly.20261219.6465-codeup",
+    );
+    expect(offer?.tagName).toBe("v0.1.18-nightly.20261220.7000-codeup");
+    expect(
+      selectForkDmgOffer([release("v0.1.18-nightly.20261220.7000-codeup")], "0.1.18"),
+    ).toBeNull();
+    expect(forkReleaseVersion("v0.1.18-nightly.20261219.6465-codeup")).toBe(
+      "0.1.18-nightly.20261219.6465",
+    );
+    expect(
+      forkOfferIsNewerThanBuild(
+        "0.1.18-nightly.20261220.7000",
+        "v0.1.18-nightly.20261219.6465-codeup",
+      ),
+    ).toBe(true);
+    expect(forkOfferIsNewerThanBuild("0.1.18-nightly.20261220.7000", "0.1.18")).toBe(false);
   });
 
   it("ignores releases that are not newer than the running build", () => {

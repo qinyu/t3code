@@ -1,5 +1,11 @@
 {
   "a412efdadf33bfca": "Den här modellen stöder ljud. Du kan aktivera originalljud i röstinställningarna.",
+  "a33a2febe98283b9": [["repository"], " ", ["tag"]],
+  "7af1b49bc6b7d7d8": [
+    "Unofficial Codeup build. Updates come from ",
+    ["repository"],
+    " *-codeup prereleases."
+  ],
   "86e2b95d33827ca8": "Röstinställningar",
   "fb3692e31c480e22": "Spela in ljud",
   "e5b62c3f63ffccc9": "Bifoga inspelningen utan att transkribera den när modellen stöder ljud.",

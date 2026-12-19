@@ -1,5 +1,11 @@
 {
   "a412efdadf33bfca": "此模型支持音频。你可以在语音设置中开启原始音频。",
+  "a33a2febe98283b9": [["repository"], " ", ["tag"]],
+  "7af1b49bc6b7d7d8": [
+    "Unofficial Codeup build. Updates come from ",
+    ["repository"],
+    " *-codeup prereleases."
+  ],
   "86e2b95d33827ca8": "语音设置",
   "fb3692e31c480e22": "录音",
   "e5b62c3f63ffccc9": "当模型支持音频时，直接附加录音，无需转写。",

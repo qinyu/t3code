@@ -8,8 +8,8 @@ import * as NodePath from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { FORK_DMG_INSTALL_HELPER } from "./forkDmgUpdate.ts";
-import { downloadForkDmgUpdate } from "./forkDmgUpdater.ts";
+import { FORK_DMG_INSTALL_HELPER, resolveForkUpdateBuildConfig } from "./forkDmgUpdate.ts";
+import { checkForkDmgUpdate, downloadForkDmgUpdate } from "./forkDmgUpdater.ts";
 
 const dmgName = "T3-Code-arm64.dmg";
 const dmgBytes = Buffer.from("fork-dmg-bytes");
@@ -23,6 +23,52 @@ const offer = {
   sumsUrl: "https://github.com/qinyu/t3code/releases/download/t/SHA256SUMS.txt",
   releaseNotes: "",
 };
+
+describe("fork update check", () => {
+  it("reads qinyu/t3code prereleases and does not request latest-mac.yml", async () => {
+    const config = resolveForkUpdateBuildConfig(
+      "qinyu/t3code",
+      "v0.1.18-nightly.20261219.6465-codeup",
+    );
+    if (config === null) throw new Error("expected fork update config");
+    const urls: string[] = [];
+    const offer = await checkForkDmgUpdate({
+      config,
+      currentVersion: "0.1.17",
+      platform: "darwin",
+      arch: "arm64",
+      fetch: async (url) => {
+        urls.push(url);
+        return new Response(
+          JSON.stringify([
+            {
+              tag_name: "v0.1.18-nightly.20261220.7000-codeup",
+              prerelease: true,
+              draft: false,
+              body: "notes",
+              assets: [
+                {
+                  name: "T3-Code-0.1.17-arm64.dmg",
+                  browser_download_url:
+                    "https://github.com/qinyu/t3code/releases/download/v0.1.18-nightly.20261220.7000-codeup/T3-Code-0.1.17-arm64.dmg",
+                },
+                {
+                  name: "SHA256SUMS.txt",
+                  browser_download_url:
+                    "https://github.com/qinyu/t3code/releases/download/v0.1.18-nightly.20261220.7000-codeup/SHA256SUMS.txt",
+                },
+              ],
+            },
+          ]),
+          { status: 200 },
+        );
+      },
+    });
+    expect(urls).toEqual(["https://api.github.com/repos/qinyu/t3code/releases?per_page=30"]);
+    expect(urls.some((url) => url.includes("latest-mac.yml"))).toBe(false);
+    expect(offer?.tagName).toBe("v0.1.18-nightly.20261220.7000-codeup");
+  });
+});
 
 describe("fork DMG download verification", () => {
   it("keeps a matching DMG and deletes the temp dir on mismatch or missing sums", async () => {
