@@ -32,7 +32,7 @@ concurrency:
 env:
   UPSTREAM_REPO: pingdotgg/t3code
   PATCH_BRANCHES: codeup-source-control-upstream feat/preview-reuse-same-url-tab feat/fork-dmg-updater
-  PATCH_COMMITS: 0654041d84 1a0afab2d1 49d1b66a6526b2a529ec0b25860fbd4c036d1635 5ffa2511c455efff6e44a9f79cc2d752133ba86b 901ac6f075f5c87773e59fcddec6497f24f0954b 34c1e04eca 14dbf7bbe6e9f7e01b74bb680aa5c3870315afdb c5f326c7dc5928ec7e2bfedaf383aa026bacfb5d 8a1bb4e1330df4917b9835c4d94492209627f1a9 cf93e044354e0f0cefeea3d5ee78be5270be465c b90c6c319a577d8e5200af6fe94868bd1416dde4
+  PATCH_COMMITS: 0654041d84 1a0afab2d1 49d1b66a6526b2a529ec0b25860fbd4c036d1635 5ffa2511c455efff6e44a9f79cc2d752133ba86b 901ac6f075f5c87773e59fcddec6497f24f0954b 34c1e04eca 14dbf7bbe6e9f7e01b74bb680aa5c3870315afdb c5f326c7dc5928ec7e2bfedaf383aa026bacfb5d 8a1bb4e1330df4917b9835c4d94492209627f1a9 30b8b9ac3c2a8271559b17adf8b0475017ba9e05 b90c6c319a577d8e5200af6fe94868bd1416dde4
 
 jobs:
   check:
@@ -141,18 +141,15 @@ jobs:
           shopt -s nullglob
           mkdir -p upload
           dmgs=(release/*.dmg)
-          if [ "${#dmgs[@]}" -eq 0 ]; then
-            echo "::error::No macOS DMG found in release/"
+          zips=(release/*.zip)
+          blockmaps=(release/*.blockmap)
+          if [ "${#dmgs[@]}" -eq 0 ] || [ "${#zips[@]}" -eq 0 ] || [ ! -f release/latest-mac.yml ]; then
+            echo "::error::macOS release is missing a DMG, zip, or latest-mac.yml"
+            ls -la release || true
             exit 1
           fi
-          cp "${dmgs[@]}" upload/
-          zips=(release/*.zip)
-          if [ "${#zips[@]}" -gt 0 ]; then cp "${zips[@]}" upload/; fi
-          blockmaps=(release/*.blockmap)
+          cp "${dmgs[@]}" "${zips[@]}" release/latest-mac.yml upload/
           if [ "${#blockmaps[@]}" -gt 0 ]; then cp "${blockmaps[@]}" upload/; fi
-          for manifest in release/latest-mac.yml release/nightly-mac.yml; do
-            if [ -f "$manifest" ]; then cp "$manifest" upload/; fi
-          done
           ls -l upload
       - name: Upload macOS arm64 artifacts
         uses: actions/upload-artifact@v4
@@ -227,16 +224,14 @@ jobs:
           shopt -s nullglob
           mkdir -p upload
           exes=(release/*x64*.exe)
-          if [ "${#exes[@]}" -eq 0 ]; then
-            echo "::error::No Windows x64 NSIS exe found in release/"
+          blockmaps=(release/*.blockmap)
+          if [ "${#exes[@]}" -eq 0 ] || [ ! -f release/latest.yml ]; then
+            echo "::error::Windows release is missing an x64 exe or latest.yml"
+            ls -la release || true
             exit 1
           fi
-          cp "${exes[@]}" upload/
-          blockmaps=(release/*.blockmap)
+          cp "${exes[@]}" release/latest.yml upload/
           if [ "${#blockmaps[@]}" -gt 0 ]; then cp "${blockmaps[@]}" upload/; fi
-          for manifest in release/latest.yml release/nightly.yml; do
-            if [ -f "$manifest" ]; then cp "$manifest" upload/; fi
-          done
           ls -l upload
       - name: Upload Windows x64 NSIS artifact
         uses: actions/upload-artifact@v4
@@ -280,6 +275,36 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
+          if [ "$MAC_RESULT" = "success" ]; then
+            dmgs=(dist/*.dmg)
+            zips=(dist/*.zip)
+            if [ "${#dmgs[@]}" -eq 0 ] || [ "${#zips[@]}" -eq 0 ] || [ ! -f dist/latest-mac.yml ]; then
+              echo "::error::Successful macOS build is missing a DMG, zip, or latest-mac.yml"
+              exit 1
+            fi
+          fi
+          if [ "$WIN_RESULT" = "success" ]; then
+            exes=(dist/*x64*.exe)
+            if [ "${#exes[@]}" -eq 0 ] || [ ! -f dist/latest.yml ]; then
+              echo "::error::Successful Windows build is missing an x64 exe or latest.yml"
+              exit 1
+            fi
+          fi
+          if gh release view "$FORK_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            retained="$(mktemp -d)"
+            gh release download "$FORK_TAG" --repo "$GITHUB_REPOSITORY" --dir "$retained" \
+              --pattern '*.dmg' --pattern '*.exe' --pattern '*.zip' --pattern '*.blockmap' --pattern '*.yml'
+            for f in "$retained"/*; do
+              base="$(basename "$f")"
+              case "$base" in
+                builder-debug.yml|SHA256SUMS.txt) continue ;;
+              esac
+              if [ ! -f "dist/$base" ]; then
+                cp "$f" "dist/$base"
+              fi
+            done
+            rm -rf "$retained"
+          fi
           assets=()
           for f in dist/*.dmg dist/*.exe dist/*.zip dist/*.blockmap dist/*.yml; do
             case "$(basename "$f")" in
