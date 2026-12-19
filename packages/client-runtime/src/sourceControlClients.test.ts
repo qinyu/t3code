@@ -58,6 +58,16 @@ describe("sourceControlClients.parseChangeRequestUrl", () => {
     expect(kindOf("https://github.com/acme/web/pull/42")).toBe("github");
   });
 
+  it("reads a Codeup merge request under nested groups", () => {
+    const url = "https://codeup.aliyun.com/qimao/public/sdk/message/change/55";
+    expect(parse(url)).toEqual({
+      host: "codeup.aliyun.com",
+      repository: "qimao/public/sdk/message",
+      number: 55,
+    });
+    expect(kindOf(url)).toBe("codeup");
+  });
+
   it("reads a GitHub pull request on any host, so GitHub Enterprise works on its own name", () => {
     expect(parse("https://code.github.example.com/acme/web/pull/42")).toEqual({
       host: "code.github.example.com",
@@ -183,6 +193,12 @@ describe("sourceControlClients.recognizeRemote", () => {
     for (const local of ["/srv/git/repo.git", "C:/repos/project", "file:///srv/git/repo.git", ""]) {
       expect(sourceControlClients.recognizeRemote(local), local).toBeNull();
     }
+    expect(
+      sourceControlClients.recognizeRemote("https://codeup.aliyun.com/org/repo.git")?.kind,
+    ).toBe("codeup");
+    expect(
+      sourceControlClients.recognizeRemote("git@codeup.aliyun.com:org/group/repo.git")?.kind,
+    ).toBe("codeup");
   });
 });
 

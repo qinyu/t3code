@@ -1,6 +1,6 @@
 # Source control
 
-T3 Code integrates with GitHub, GitLab, Forgejo, Gitea, Bitbucket, Azure DevOps, GitCafe, Cursor Origin, Linear, and Jira Cloud to clone/publish repos, review and merge pull requests, manage issues, and watch CI.
+T3 Code integrates with GitHub, GitLab, Forgejo, Gitea, Bitbucket, Azure DevOps, GitCafe, Cursor Origin, TanStack Source, Codeup, Linear, and Jira Cloud to clone/publish repos, review and merge pull requests, manage issues, and watch CI.
 
 ## Connect an account
 
@@ -16,6 +16,7 @@ Install Git and authenticate on the machine running your T3 Code server (for rem
 | **GitCafe**         | Save a token in Settings, set `CAFE_TOKEN` (+ `CAFE_HOST`), or install `@gitcafe/cli` and run `cafe auth login --host https://git.cafe/api`. Line comments are not yet supported; stack merges/updates are native.                                                                                                                                                                                                        |
 | **Cursor Origin**   | Install [Origin CLI](https://cursor.com/docs/origin/cli) and run `origin auth login` (`origin auth setup-git` if push prompts for credentials). Uses private HTTPS repos; GitHub-mirrored PRs stay on GitHub.                                                                                                                                                                                                             |
 | **TanStack Source** | Save a token in Settings, set `SRC_TOKEN`, or run `src auth login --web`. Supports live CI logs, private PRs on public repos, and issues.                                                                                                                                                                                                                                                                                 |
+| **Codeup**          | Save a Yunxiao personal access token in **Settings → Source control & issues → Codeup** (see [Codeup](#codeup)), or set `ALIBABA_CLOUD_YUNXIAO_ACCESS_TOKEN`. Central edition also needs the organization ID; Region edition uses the instance web host and OpenAPI domain.                                                                                                                                               |
 
 ### Several GitHub accounts
 
@@ -29,6 +30,27 @@ Update the server and every connected client before using these choices: an olde
 
 - **Access token**: Create it in the settings of the repository, project, or workspace it should reach. It reaches nothing else. Give it read and write access to repositories and pull requests. A read-only token can show pull requests but cannot open, comment on, or merge them. For agents to read the logs of a failed pipeline, also give it read access to Pipelines; to run the pipeline again, write access too. To publish new repositories, use a workspace access token and also give it the `repository:admin` scope. A repository or project access token cannot publish.
 - **Atlassian email + API token**: The token reaches every repository your Atlassian account can. Click **Create an API token** under the API token field. It opens Atlassian's token page with the Bitbucket app, every scope T3 Code uses, and a 30-day expiry already selected. You can change the expiry before you create the token. The scopes are `read:user`, `read:workspace`, `read:repository`, `write:repository`, `admin:repository`, `read:pullrequest`, `write:pullrequest`, `read:pipeline`, and `write:pipeline` (each ending in `:bitbucket`). `admin:repository` is only needed to publish new repositories. `read:pipeline` lets agents read the logs of a failed pipeline, and `write:pipeline` lets them run it again; a token created without them keeps working for everything else. Use the same scopes for a token you set in the server env. A saved access token wins over the API token, so clear the **Access token** field when you switch to an API token.
+
+### Codeup
+
+Open **Settings → Source control & issues**, expand **Codeup**, and enter:
+
+- **Personal access token**: a Yunxiao token (`pt-…`), sent as `x-yunxiao-token`
+- **Organization ID**: required for central edition (`codeup.aliyun.com`)
+- **API base URL**: central edition uses `https://openapi-rdc.aliyuncs.com`; Region edition uses the instance OpenAPI domain
+- **Web host**: central edition uses `codeup.aliyun.com`; Region edition uses the git host from clone URLs
+
+The saved token is used before these environment variables on the server (restart after changing them):
+
+```bash
+export ALIBABA_CLOUD_YUNXIAO_ACCESS_TOKEN="pt-…"
+export ALIBABA_CLOUD_YUNXIAO_ORGANIZATION_ID="your-organization-id"
+# Region edition only:
+# export ALIBABA_CLOUD_YUNXIAO_API_BASE_URL="https://your-instance-openapi-host"
+# export ALIBABA_CLOUD_YUNXIAO_WEB_HOST="your.git.host"
+```
+
+Git clone and push still need the machine's HTTPS or SSH credentials for that host. After changing the web host, choose **Rescan** so remotes on that host are recognized.
 
 > Note: Git `push` and `clone` still require Git SSH/HTTPS credentials on the server, separate from API tokens.
 
