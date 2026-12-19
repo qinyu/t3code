@@ -291,19 +291,33 @@ jobs:
             fi
           fi
           if gh release view "$FORK_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            retained="$(mktemp -d)"
-            gh release download "$FORK_TAG" --repo "$GITHUB_REPOSITORY" --dir "$retained" \
-              --pattern '*.dmg' --pattern '*.exe' --pattern '*.zip' --pattern '*.blockmap' --pattern '*.yml'
-            for f in "$retained"/*; do
-              base="$(basename "$f")"
-              case "$base" in
-                builder-debug.yml|SHA256SUMS.txt) continue ;;
+            retained_names="$(
+              gh release view "$FORK_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'
+            )"
+            has_retained=false
+            while IFS= read -r name; do
+              case "$name" in
+                *.dmg|*.exe|*.zip|*.blockmap|*.yml)
+                  has_retained=true
+                  break
+                  ;;
               esac
-              if [ ! -f "dist/$base" ]; then
-                cp "$f" "dist/$base"
-              fi
-            done
-            rm -rf "$retained"
+            done <<< "$retained_names"
+            if [ "$has_retained" = true ]; then
+              retained="$(mktemp -d)"
+              gh release download "$FORK_TAG" --repo "$GITHUB_REPOSITORY" --dir "$retained" \
+                --pattern '*.dmg' --pattern '*.exe' --pattern '*.zip' --pattern '*.blockmap' --pattern '*.yml'
+              for f in "$retained"/*; do
+                base="$(basename "$f")"
+                case "$base" in
+                  builder-debug.yml|SHA256SUMS.txt) continue ;;
+                esac
+                if [ ! -f "dist/$base" ]; then
+                  cp "$f" "dist/$base"
+                fi
+              done
+              rm -rf "$retained"
+            fi
           fi
           assets=()
           for f in dist/*.dmg dist/*.exe dist/*.zip dist/*.blockmap dist/*.yml; do
