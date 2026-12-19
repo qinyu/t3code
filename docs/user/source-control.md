@@ -35,8 +35,8 @@ Update the server and every connected client before using these choices: an olde
 
 Open **Settings → Source control & issues**, expand **Codeup**, and enter:
 
-- **Personal access token**: a Yunxiao token (`pt-…`), sent as `x-yunxiao-token`
-- **Organization ID**: central edition (`codeup.aliyun.com`). Leave empty to take the 24-hex organization prefix from the repository path.
+- **Personal access token**: a Yunxiao token (`pt-…`), sent as `x-yunxiao-token`. Use **Request a PAT** beside the field. Minimum scopes: platform user read-only (`/oapi/v1/platform/user`); Codeup repository read/write (list repositories, create repositories, read protected branches); merge request read/write (list, details, create, merge, close, reopen, comment, review); automated checks and commit status read-only (`ciCheckList` / `checkRuns`).
+- **Organization ID**: central edition (`codeup.aliyun.com`). Leave empty to take the 24-hex organization prefix from the repository path. Use **View organization ID** to open Yunxiao, then the organization admin **Basic information** page.
 - **API base URL**: central edition uses `https://openapi-rdc.aliyuncs.com`; Region edition uses the instance OpenAPI domain
 - **Web host**: central edition uses `codeup.aliyun.com`; Region edition uses the git host from clone URLs
 

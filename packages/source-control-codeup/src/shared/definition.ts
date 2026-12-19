@@ -41,21 +41,43 @@ const text = (annotations: Schema.Annotations.Key<string>) =>
 const secret = (annotations: Schema.Annotations.Key<SettingsSecretValue>) =>
   SettingsSecretValue.pipe(
     Schema.withDecodingDefault(Effect.succeed("")),
-    Schema.annotateKey({ ...annotations, providerSettingsForm: { control: "password" } }),
+    Schema.annotateKey({
+      ...annotations,
+      providerSettingsForm: { ...annotations.providerSettingsForm, control: "password" },
+    }),
   );
+
+const PAT_URL = "https://account-devops.aliyun.com/settings/personalAccessToken/index";
+const PAT_DOCS_URL =
+  "https://help.aliyun.com/zh/yunxiao/developer-reference/obtain-personal-access-token";
+const ORGANIZATION_URL = "https://devops.aliyun.com/";
+const ORGANIZATION_DOCS_URL =
+  "https://help.aliyun.com/zh/yunxiao/developer-reference/obtain-organization-id";
 
 export const settings = makeProviderSettingsSchema(
   {
     token: secret({
       title: "Personal access token",
       description:
-        "A Yunxiao personal access token (`pt-…`), sent as `x-yunxiao-token`. Used before ALIBABA_CLOUD_YUNXIAO_ACCESS_TOKEN.",
+        "A Yunxiao personal access token (`pt-…`), sent as `x-yunxiao-token`. Used before ALIBABA_CLOUD_YUNXIAO_ACCESS_TOKEN. Minimum scopes: platform user read-only (/oapi/v1/platform/user); Codeup repository read/write (list repositories, create repositories, read protected branches); merge request read/write (list, details, create, merge, close, reopen, comment, review); automated checks and commit status read-only (ciCheckList / checkRuns).",
+      providerSettingsForm: {
+        descriptionLinks: [
+          { label: "Request a PAT", href: PAT_URL },
+          { label: "How to obtain a personal access token", href: PAT_DOCS_URL },
+        ],
+      },
     }),
     organizationId: text({
       title: "Organization ID",
       description:
-        "Central edition (codeup.aliyun.com). Leave empty to use the 24-hex organization prefix from the repository path, or for Region edition.",
-      providerSettingsForm: { placeholder: "000000000000000000000001" },
+        "Central edition (codeup.aliyun.com). Leave empty to infer the 24-hex organization ID from the first segment of the repository path. Region edition can also leave this empty.",
+      providerSettingsForm: {
+        placeholder: "000000000000000000000001",
+        descriptionLinks: [
+          { label: "View organization ID", href: ORGANIZATION_URL },
+          { label: "How to obtain an organization ID", href: ORGANIZATION_DOCS_URL },
+        ],
+      },
     }),
     apiBaseUrl: text({
       title: "API base URL",

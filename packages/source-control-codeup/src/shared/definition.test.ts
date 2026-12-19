@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vite-plus/test";
+import * as Schema from "effect/Schema";
 import { recognizeRemoteWith } from "@t3tools/source-control-core/shared/definition";
 
 import { clearRegisteredCodeupHosts, registerCodeupHost } from "./codeupHosts.ts";
@@ -14,6 +15,46 @@ afterEach(() => {
 });
 
 const parse = (url: string) => definition.parseChangeRequestUrl(new URL(url));
+
+describe("Codeup settings fields", () => {
+  const annotations = (key: "token" | "organizationId" | "apiBaseUrl" | "webHost") => {
+    const field = definition.settings.fields[key];
+    return Schema.resolveAnnotationsKey(field) ?? Schema.resolveAnnotations(field);
+  };
+
+  it("keeps the token a password field and links PAT creation plus the minimum scopes", () => {
+    const token = annotations("token");
+    expect(token?.title).toBe("Personal access token");
+    expect(token?.providerSettingsForm?.control).toBe("password");
+    expect(token?.description).toContain("/oapi/v1/platform/user");
+    expect(token?.description).toContain("ciCheckList / checkRuns");
+    expect(token?.providerSettingsForm?.descriptionLinks).toEqual([
+      {
+        label: "Request a PAT",
+        href: "https://account-devops.aliyun.com/settings/personalAccessToken/index",
+      },
+      {
+        label: "How to obtain a personal access token",
+        href: "https://help.aliyun.com/zh/yunxiao/developer-reference/obtain-personal-access-token",
+      },
+    ]);
+  });
+
+  it("links the organization ID and says an empty central field is inferred", () => {
+    const organizationId = annotations("organizationId");
+    expect(organizationId?.title).toBe("Organization ID");
+    expect(organizationId?.description).toContain("24-hex");
+    expect(organizationId?.providerSettingsForm?.descriptionLinks).toEqual([
+      { label: "View organization ID", href: "https://devops.aliyun.com/" },
+      {
+        label: "How to obtain an organization ID",
+        href: "https://help.aliyun.com/zh/yunxiao/developer-reference/obtain-organization-id",
+      },
+    ]);
+    expect(annotations("apiBaseUrl")?.title).toBe("API base URL");
+    expect(annotations("webHost")?.title).toBe("Web host");
+  });
+});
 
 describe("Codeup change request URLs", () => {
   it("parses nested-group merge request links", () => {
