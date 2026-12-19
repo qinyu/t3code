@@ -1,0 +1,160 @@
+name: Daily Nightly Release (Unofficial Codeup)
+
+# Syncs the latest published upstream nightly tag from pingdotgg/t3code,
+# cherry-picks the fork patches (Codeup + same-URL preview tab reuse), builds
+# an unsigned macOS arm64 DMG on the standard free macos-26 runner, and
+# publishes it as a GitHub pre-release.
+
+on:
+  schedule:
+    - cron: "15 1 * * *"
+  workflow_dispatch:
+    inputs:
+      upstream_tag:
+        description: Upstream nightly tag (leave blank for latest v*-nightly.*)
+        required: false
+        default: ""
+        type: string
+      skip_if_exists:
+        description: Skip build if the corresponding fork pre-release already exists
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-nightly-release
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: pingdotgg/t3code
+  PATCH_BRANCHES: codeup-source-control-upstream feat/preview-reuse-same-url-tab
+  PATCH_COMMITS: 0654041d84 1a0afab2d1 34c1e04eca
+
+jobs:
+  check:
+    name: Resolve upstream nightly tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      upstream_tag: ${{ steps.resolve.outputs.upstream_tag }}
+      fork_tag: ${{ steps.resolve.outputs.fork_tag }}
+      should_build: ${{ steps.resolve.outputs.should_build }}
+    steps:
+      - name: Resolve tag and check existing release
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.upstream_tag }}
+          SKIP_IF_EXISTS: ${{ inputs.skip_if_exists }}
+        run: |
+          set -euo pipefail
+          if [ -n "$INPUT_TAG" ]; then
+            upstream_tag="$INPUT_TAG"
+          else
+            upstream_tag="$(gh api "repos/${UPSTREAM_REPO}/releases?per_page=20" \
+              --jq '[.[] | select(.tag_name | test("-nightly\\."))][0].tag_name // empty')"
+          fi
+          if [ -z "$upstream_tag" ]; then
+            echo "::error::Could not resolve an upstream nightly tag."
+            exit 1
+          fi
+          fork_tag="${upstream_tag}-codeup"
+          should_build="true"
+          if [ "${SKIP_IF_EXISTS:-true}" = "true" ] && \
+             gh release view "$fork_tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release ${fork_tag} already exists; skipping."
+            should_build="false"
+          fi
+          {
+            echo "upstream_tag=${upstream_tag}"
+            echo "fork_tag=${fork_tag}"
+            echo "should_build=${should_build}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved upstream=${upstream_tag} fork=${fork_tag} build=${should_build}"
+
+  build-and-publish:
+    name: Build & publish unsigned macOS arm64 DMG
+    needs: check
+    if: needs.check.outputs.should_build == 'true'
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      # Avoid actions/checkout: orphaned gitlinks under /.repos/ fail submodule
+      # credential cleanup even with submodules disabled.
+      - name: Checkout upstream nightly tag and apply fork patches
+        shell: bash
+        env:
+          UPSTREAM_TAG: ${{ needs.check.outputs.upstream_tag }}
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git init .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch --no-tags --depth=1 upstream "refs/tags/${UPSTREAM_TAG}:refs/tags/${UPSTREAM_TAG}"
+          git sparse-checkout set --no-cone '/*' '!/.repos/'
+          git checkout -b build-nightly "refs/tags/${UPSTREAM_TAG}"
+          # Fetch patch branches so the pinned SHAs are reachable (and shallow enough).
+          for branch in $PATCH_BRANCHES; do
+            git fetch --no-tags --depth=5 origin "refs/heads/${branch}:refs/remotes/origin/${branch}"
+          done
+          for sha in $PATCH_COMMITS; do
+            echo "Applying patch commit ${sha}..."
+            if ! git cherry-pick -x "$sha"; then
+              git cherry-pick --abort || true
+              echo "::error::Cherry-pick conflict on ${sha} against ${UPSTREAM_TAG}. Aborting without publishing."
+              exit 1
+            fi
+          done
+          git log -n 4 --oneline
+
+      - name: Setup CI dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Build unsigned arm64 DMG
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: vp run dist:desktop:dmg:arm64
+
+      - name: Prepare checksums and publish pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_TAG: ${{ needs.check.outputs.upstream_tag }}
+          FORK_TAG: ${{ needs.check.outputs.fork_tag }}
+        run: |
+          set -euo pipefail
+          dmg_files=(release/*.dmg)
+          if [ "${#dmg_files[@]}" -eq 0 ] || [ ! -f "${dmg_files[0]}" ]; then
+            echo "::error::No DMG produced under release/"
+            exit 1
+          fi
+          (cd release && shasum -a 256 *.dmg > SHA256SUMS.txt)
+          cat release/SHA256SUMS.txt
+          notes_file="$(mktemp)"
+          cat > "$notes_file" <<EOF
+          **Unofficial fork build** — not affiliated with or endorsed by T3 Tools, Inc.
+
+          - Upstream baseline tag: \`${UPSTREAM_REPO}@${UPSTREAM_TAG}\`
+          - Applied fork commits: \`${PATCH_COMMITS}\`
+          - Signing: **unsigned & unnotarized** macOS arm64 DMG (built for local testing via \`update-t3code-fork.sh\`).
+          - Does not overwrite \`/Applications/T3 Code (Nightly).app\`, but shares bundle ID \`com.t3tools.t3code\` and \`~/.t3\` data — quit Nightly before opening.
+
+          SHA-256:
+          \`\`\`
+          $(cat release/SHA256SUMS.txt)
+          \`\`\`
+          EOF
+          # Remove leading indentation from heredoc lines cleanly
+          sed -i '' 's/^          //' "$notes_file"
+          gh release create "$FORK_TAG" "${dmg_files[@]}" release/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --prerelease \
+            --title "T3 Code Unofficial (Codeup) ${UPSTREAM_TAG}" \
+            --notes-file "$notes_file"
+          rm -f "$notes_file"
