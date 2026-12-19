@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   normalizePreviewUrl,
+  previewUrlsMatch,
   PreviewUrlNormalizationError,
   resolveAddressBarInput,
   previewPdfAssetUrl,
@@ -204,5 +205,11 @@ describe("normalizePreviewUrl", () => {
     }
     expect(normalizePreviewUrl("localhost:3000")).toBe("http://localhost:3000/");
     expect(normalizePreviewUrl("devbox:8080")).toBe("https://devbox:8080/");
+  });
+
+  it("matches equivalent preview URLs after normalization", () => {
+    expect(previewUrlsMatch("localhost:5173", "http://localhost:5173/")).toBe(true);
+    expect(previewUrlsMatch("https://example.com", "https://example.com/")).toBe(true);
+    expect(previewUrlsMatch("https://example.com/a", "https://example.com/b")).toBe(false);
   });
 });

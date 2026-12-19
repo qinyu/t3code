@@ -229,4 +229,67 @@ it.layer(layer)("PreviewManager", (it) => {
       expect(list.sessions.map((s) => s.tabId)).toEqual([b.tabId]);
     }),
   );
+
+  it.effect("reuses a same-URL tab in the thread unless reuseExistingTab is false", () =>
+    Effect.gen(function* () {
+      const threadId = freshThreadId();
+      const otherThreadId = freshThreadId();
+      const manager = yield* PreviewManager.PreviewManager;
+      const first = yield* manager.open({ threadId, url: "localhost:5173" });
+      const reused = yield* manager.open({ threadId, url: "http://localhost:5173/" });
+      expect(reused.tabId).toBe(first.tabId);
+      expect((yield* manager.list({ threadId })).sessions).toHaveLength(1);
+
+      const forced = yield* manager.open({
+        threadId,
+        url: "http://localhost:5173/",
+        reuseExistingTab: false,
+      });
+      expect(forced.tabId).not.toBe(first.tabId);
+
+      const otherUrl = yield* manager.open({ threadId, url: "http://localhost:3000" });
+      expect(otherUrl.tabId).not.toBe(first.tabId);
+
+      const otherThread = yield* manager.open({
+        threadId: otherThreadId,
+        url: "http://localhost:5173/",
+      });
+      expect(otherThread.tabId).not.toBe(first.tabId);
+      expect((yield* manager.list({ threadId: otherThreadId })).sessions).toHaveLength(1);
+    }),
+  );
+
+  it.effect("does not let an agent open steal another agent's same-URL tab", () =>
+    Effect.gen(function* () {
+      const threadId = freshThreadId();
+      const manager = yield* PreviewManager.PreviewManager;
+      const owned = yield* manager.open({
+        threadId,
+        url: "http://localhost:5173/",
+        runtime: "server",
+        automationOwner: "agent-a",
+        reuseExistingTab: false,
+      });
+      const unclaimed = yield* manager.open({
+        threadId,
+        url: "http://localhost:4173/",
+        runtime: "server",
+      });
+      const reusedUnclaimed = yield* manager.open({
+        threadId,
+        url: "localhost:4173",
+        runtime: "server",
+        automationOwner: "agent-b",
+      });
+      expect(reusedUnclaimed.tabId).toBe(unclaimed.tabId);
+
+      const isolated = yield* manager.open({
+        threadId,
+        url: "http://localhost:5173/",
+        runtime: "server",
+        automationOwner: "agent-b",
+      });
+      expect(isolated.tabId).not.toBe(owned.tabId);
+    }),
+  );
 });

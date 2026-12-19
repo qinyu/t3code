@@ -84,6 +84,7 @@ describe("openPreviewSession", () => {
         runtime: "server",
         zoomFactor: 1,
         colorScheme: "system",
+        reuseExistingTab: false,
       },
     });
     const state = useRightPanelStore.getState();

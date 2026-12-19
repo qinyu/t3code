@@ -251,3 +251,11 @@ export function normalizePreviewUrl(rawUrl: string): string {
   }
   return parsed.href;
 }
+
+export function previewUrlsMatch(left: string, right: string): boolean {
+  try {
+    return normalizePreviewUrl(left) === normalizePreviewUrl(right);
+  } catch {
+    return left === right;
+  }
+}
