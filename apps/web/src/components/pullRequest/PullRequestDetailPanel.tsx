@@ -1605,12 +1605,15 @@ export function PullRequestDetailPanel({
   const allowedMergeMethods = allowedPullRequestMergeMethods(detail);
   const currentMergeMethod =
     mergeMethodSelection?.pullRequestKey === pullRequestKey ? mergeMethodSelection.method : null;
-  const selectedMergeMethod = resolvePullRequestMergeMethod(
-    allowedMergeMethods,
-    currentMergeMethod,
-    projectDefaultMergeMethod,
-    lastSelectedMergeMethod,
-  );
+  const selectedMergeMethod =
+    detail?.provider === "codeup"
+      ? "merge"
+      : resolvePullRequestMergeMethod(
+          allowedMergeMethods,
+          currentMergeMethod,
+          projectDefaultMergeMethod,
+          lastSelectedMergeMethod,
+        );
   const selectedMergeMethodLabel = resolve(PULL_REQUEST_MERGE_METHOD_LABELS[selectedMergeMethod]);
   const pendingAutoMergeLabel = resolve(AUTO_MERGE_LABELS[selectedMergeMethod]);
   const conflicting = isPullRequestConflicting(detail);

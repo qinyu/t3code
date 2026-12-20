@@ -38,6 +38,7 @@ export interface ProviderSettingsFieldModel {
   readonly label: string;
   readonly description?: string | undefined;
   readonly descriptionLink?: ProviderSettingsFormAnnotation["descriptionLink"];
+  readonly descriptionLinks?: ProviderSettingsFormAnnotation["descriptionLinks"];
   readonly placeholder?: string | undefined;
   readonly clearWhenEmpty: "omit" | "persist";
   /** Kept in the server's secret store: a saved value arrives as `SECRET_REDACTED` and never shows. */
@@ -235,6 +236,36 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
     msg("Reaches every repository your Atlassian account can."),
   ],
   ["Create an API token", msg("Create an API token")],
+  ["Personal access token", msg("Personal access token")],
+  [
+    "A Yunxiao personal access token (`pt-…`), sent as `x-yunxiao-token`. Used before ALIBABA_CLOUD_YUNXIAO_ACCESS_TOKEN. Minimum scopes: platform user read-only (/oapi/v1/platform/user); Codeup repository read/write (list repositories, create repositories, read protected branches); merge request read/write (list, details, create, merge, close, reopen, comment, review); automated checks and commit status read-only (ciCheckList / checkRuns).",
+    msg(
+      "A Yunxiao personal access token (`pt-…`), sent as `x-yunxiao-token`. Used before ALIBABA_CLOUD_YUNXIAO_ACCESS_TOKEN. Minimum scopes: platform user read-only (/oapi/v1/platform/user); Codeup repository read/write (list repositories, create repositories, read protected branches); merge request read/write (list, details, create, merge, close, reopen, comment, review); automated checks and commit status read-only (ciCheckList / checkRuns).",
+    ),
+  ],
+  ["Request a PAT", msg("Request a PAT")],
+  ["How to obtain a personal access token", msg("How to obtain a personal access token")],
+  ["Organization ID", msg("Organization ID")],
+  [
+    "Central edition (codeup.aliyun.com). Leave empty to infer the 24-hex organization ID from the first segment of the repository path. Region edition can also leave this empty.",
+    msg(
+      "Central edition (codeup.aliyun.com). Leave empty to infer the 24-hex organization ID from the first segment of the repository path. Region edition can also leave this empty.",
+    ),
+  ],
+  ["View organization ID", msg("View organization ID")],
+  ["How to obtain an organization ID", msg("How to obtain an organization ID")],
+  ["API base URL", msg("API base URL")],
+  [
+    "Central edition uses openapi-rdc.aliyuncs.com. Region edition uses the instance OpenAPI domain.",
+    msg(
+      "Central edition uses openapi-rdc.aliyuncs.com. Region edition uses the instance OpenAPI domain.",
+    ),
+  ],
+  ["Web host", msg("Web host")],
+  [
+    "Hostname of git remotes and merge-request links. Central edition uses codeup.aliyun.com.",
+    msg("Hostname of git remotes and merge-request links. Central edition uses codeup.aliyun.com."),
+  ],
   [
     "A git.cafe token, used before CAFE_TOKEN and the cafe login, so GitCafe works without the CLI signed in.",
     msg(
@@ -353,6 +384,14 @@ export function deriveProviderSettingsFields(
                   label: packageFieldText(formAnnotation.descriptionLink.label, resolve),
                   href: formAnnotation.descriptionLink.href,
                 },
+              }
+            : {}),
+          ...(formAnnotation.descriptionLinks
+            ? {
+                descriptionLinks: formAnnotation.descriptionLinks.map((link) => ({
+                  label: packageFieldText(link.label, resolve),
+                  href: link.href,
+                })),
               }
             : {}),
           ...(isSecretSetting(fieldSchema) ? { secret: true } : {}),
@@ -771,22 +810,22 @@ function ProviderSettingsFieldRow({
       ? "text-2xs text-muted-foreground"
       : "mt-1 block text-xs text-muted-foreground";
   const label = <span className="text-xs font-medium text-foreground">{field.label}</span>;
+  const descriptionLinks = [
+    ...(field.descriptionLink ? [field.descriptionLink] : []),
+    ...(field.descriptionLinks ?? []),
+  ];
   const descriptionContent =
-    field.description || field.descriptionLink ? (
+    field.description || descriptionLinks.length > 0 ? (
       <>
         {field.description}
-        {field.descriptionLink ? (
-          <>
-            {" "}
-            <InlineButton
-              render={
-                <a href={field.descriptionLink.href} target="_blank" rel="noreferrer noopener" />
-              }
-            >
-              {field.descriptionLink.label}
+        {descriptionLinks.map((link, index) => (
+          <span key={link.href} className={index === 0 ? undefined : "whitespace-nowrap"}>
+            {index === 0 ? " " : " · "}
+            <InlineButton render={<a href={link.href} target="_blank" rel="noreferrer noopener" />}>
+              {link.label}
             </InlineButton>
-          </>
-        ) : null}
+          </span>
+        ))}
       </>
     ) : null;
   const description = descriptionContent ? (

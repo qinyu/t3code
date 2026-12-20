@@ -1,17 +1,24 @@
-import { resolvePullRequestDetailChecks } from "@t3tools/client-runtime/pull-request-checks";
+import {
+  pullRequestChecksRefreshIntervalMs,
+  resolvePullRequestDetailChecks,
+} from "@t3tools/client-runtime/pull-request-checks";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../pullRequest/changeRequestTerm";
-import { T, useGT, useMessages, Var, select, plural, part as gtPart } from "gt-react";
+import { T, msg, useGT, useMessages, Var, select, plural, part as gtPart } from "gt-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { PullRequestChangeBreakdownRows } from "../pullRequest/PullRequestChangeBreakdownStat";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { preloadPullRequestDetailPanel } from "./rightPanelSurfacePreload";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
-import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
+import {
+  selectEnvironmentQueryData,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId, PullRequestRef } from "@t3tools/contracts";
 import {
   ArrowUpRightIcon,
+  CheckIcon,
   EyeIcon,
   EyeOffIcon,
   FileDiffIcon,
@@ -27,6 +34,7 @@ import { usePullRequestChecksRefresh } from "~/hooks/usePullRequestChecksRefresh
 import { cn } from "~/lib/utils";
 import { useServerConfigs } from "~/state/entities";
 import { pullRequestEnvironment } from "~/state/pullRequests";
+import { useAtomCommand } from "~/state/use-atom-command";
 import { useUiStateStore } from "~/uiStateStore";
 import {
   useEnvironmentQueryIsNewer,
@@ -43,7 +51,14 @@ import {
   resolvePullRequestMergeMethod,
   allowedPullRequestMergeMethods,
   resolveThreadPanelPullRequestAction,
+  readableFailure,
 } from "../pullRequest/pullRequestDetail.logic";
+import {
+  codeupApproveControl,
+  codeupMergeBlockReason,
+  codeupNeedsLiveRefresh,
+  isCodeupPullRequest,
+} from "./threadDetailsCodeupActions";
 import { PullRequestChecksPopover } from "../pullRequest/PullRequestChecksPopover";
 import {
   pullRequestChecksState,
@@ -169,6 +184,19 @@ export function ThreadDetailsPrRow({
     key: `workspace-pr-checks:${refreshKey}`,
     checks: detail?.checks ?? [],
   });
+  const codeup = isCodeupPullRequest(detail?.provider);
+  useLiveRefresh(
+    () => {
+      if (detailQuery.isPending() || checksQuery.isPending()) return false;
+      detailQuery.refresh();
+      checksQuery.refresh();
+    },
+    {
+      enabled: codeup && open && detail !== null && codeupNeedsLiveRefresh(detail),
+      key: `workspace-pr-codeup:${refreshKey}`,
+      intervalMs: pullRequestChecksRefreshIntervalMs(detail?.checks ?? []),
+    },
+  );
 
   const [armedMergeHead, setArmedMergeHead] = useState<string>();
   const { actionPending, pendingAction, perform } = usePullRequestActionRunner({
@@ -191,6 +219,15 @@ export function ThreadDetailsPrRow({
     (project?.id as ProjectId | undefined) ?? null,
   );
   const [confirmingMerge, setConfirmingMerge] = useState(false);
+  const [confirmingApprove, setConfirmingApprove] = useState(false);
+  const [approving, setApproving] = useState(false);
+  const [codeupApproved, setCodeupApproved] = useState(false);
+  const submitReview = useAtomCommand(pullRequestEnvironment.submitReview, {
+    reportFailure: false,
+  });
+  const codeupBlock = codeup && detail !== null ? codeupMergeBlockReason(detail) : null;
+  const codeupApprove =
+    codeup && detail !== null ? codeupApproveControl(detail, codeupApproved) : null;
 
   const rowAction =
     pendingAction === "ready" || pendingAction === "merge"
@@ -210,6 +247,44 @@ export function ThreadDetailsPrRow({
   );
   const mergeMethodKey =
     selectedMergeMethod === "fast-forward" ? "fastForward" : selectedMergeMethod;
+
+  const refreshCodeup = () => {
+    detailQuery.refresh();
+    checksQuery.refresh();
+  };
+
+  const approveCodeup = async () => {
+    if (reference === null || approving) return;
+    setApproving(true);
+    const result = await submitReview({
+      environmentId,
+      input: {
+        ...reference,
+        ...(detail?.headSha === undefined ? {} : { expectedHeadSha: detail.headSha }),
+        verdict: "approve",
+        body: "",
+        comments: [],
+      },
+    });
+    setApproving(false);
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: gt`The review could not be submitted`,
+        description: readableFailure(
+          squashAtomCommandFailure(result),
+          gt`Something went wrong. Try again.`,
+        ),
+      });
+      return;
+    }
+    setCodeupApproved(true);
+    refreshCodeup();
+    onActed?.();
+  };
+
+  const codeupBlockLabel =
+    codeupBlock === "conflict" ? gt`Conflicts` : codeupBlock === "not-ready" ? gt`Not ready` : null;
 
   const handOff = (kind: "conflicts" | "findings", task: PullRequestThreadTask) => {
     if (composerTarget === undefined) {
@@ -586,7 +661,7 @@ export function ThreadDetailsPrRow({
 
   return (
     <>
-      {detail !== null && (showChecks || trailingAction !== null || watching) ? (
+      {detail !== null && (showChecks || trailingAction !== null || watching || codeup) ? (
         <div className="flex min-h-9 min-w-0 flex-wrap items-center justify-end gap-x-2 pe-1">
           <div className="flex min-w-0 grow basis-36 flex-col">
             {openRow(detail.title, "heading")}
@@ -600,6 +675,51 @@ export function ThreadDetailsPrRow({
             ) : null}
           </div>
           {watchControl("icon")}
+          {codeupApprove !== null ? (
+            <SharedTooltipTrigger
+              render={
+                <ThreadDetailsControl
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  part="meta"
+                  tone={codeupApprove === "done" ? "success" : "default"}
+                  disabled={codeupApprove === "done" || approving || actionPending}
+                  onClick={() => setConfirmingApprove(true)}
+                />
+              }
+              label={
+                codeupApprove === "done" ? m(msg("Approved +1")) : gt`Approve this merge request`
+              }
+            >
+              {codeupApprove === "done" ? (
+                <>
+                  <CheckIcon aria-hidden className="size-3.5 text-success" />
+                  +1
+                </>
+              ) : approving ? (
+                gt`Approving...`
+              ) : (
+                "+1"
+              )}
+            </SharedTooltipTrigger>
+          ) : null}
+          {codeupBlockLabel !== null && rowAction !== "merge" && pendingAction !== "merge" ? (
+            <SharedTooltipTrigger
+              render={
+                <ThreadDetailsControl
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  part="meta"
+                  disabled
+                />
+              }
+              label={codeupBlockLabel}
+            >
+              {codeupBlockLabel}
+            </SharedTooltipTrigger>
+          ) : null}
           {trailingAction ? (
             <SharedTooltipTrigger
               render={
@@ -629,6 +749,33 @@ export function ThreadDetailsPrRow({
       ) : (
         openRow(label, "row")
       )}
+      {codeupApprove === "offer" ? (
+        <AlertDialog open={confirmingApprove} onOpenChange={(open) => setConfirmingApprove(open)}>
+          <AlertDialogPopup>
+            <AlertDialogHeader>
+              <AlertDialogTitle>{gt`Approve this merge request?`}</AlertDialogTitle>
+              <AlertDialogDescription>
+                {gt`This submits +1. The same account does not add a second approval.`}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogClose render={<Button variant="outline" size="sm" />}>
+                <T>Cancel</T>
+              </AlertDialogClose>
+              <Button
+                size="sm"
+                disabled={approving}
+                onClick={() => {
+                  setConfirmingApprove(false);
+                  void approveCodeup();
+                }}
+              >
+                +1
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogPopup>
+        </AlertDialog>
+      ) : null}
       {rowAction === "merge" ? (
         <AlertDialog open={confirmingMerge} onOpenChange={(open) => setConfirmingMerge(open)}>
           <AlertDialogPopup>
@@ -644,16 +791,18 @@ export function ThreadDetailsPrRow({
                 )}?`}
               </AlertDialogTitle>
               <AlertDialogDescription>
-                {gt`This merges #${{ number }} using ${select(
-                  { method: mergeMethodKey },
-                  {
-                    merge: "merge",
-                    squash: "squash",
-                    rebase: "rebase",
-                    fastForward: "fast-forward",
-                    other: "merge",
-                  },
-                )}.`}
+                {codeup
+                  ? gt`This keeps a merge commit (no-fast-forward) and deletes the source branch when that branch can be deleted.`
+                  : gt`This merges #${{ number }} using ${select(
+                      { method: mergeMethodKey },
+                      {
+                        merge: "merge",
+                        squash: "squash",
+                        rebase: "rebase",
+                        fastForward: "fast-forward",
+                        other: "merge",
+                      },
+                    )}.`}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
@@ -665,7 +814,7 @@ export function ThreadDetailsPrRow({
                 disabled={actionPending}
                 onClick={() => {
                   setConfirmingMerge(false);
-                  void perform("merge", selectedMergeMethod);
+                  void perform("merge", codeup ? "merge" : selectedMergeMethod);
                 }}
               >
                 <T context="verb, merges a pull request">Merge</T>
