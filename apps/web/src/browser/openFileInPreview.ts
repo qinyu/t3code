@@ -24,6 +24,7 @@ import {
   setActivePreviewTab,
   updatePreviewServerSnapshot,
 } from "~/previewStateStore";
+import { revealClickedPreviewTab } from "~/components/preview/showPreviewPopup";
 import {
   rightPanelHostRef,
   selectSelectedRightPanelSurface,
@@ -110,7 +111,7 @@ export async function openUrlInPreview<E>(input: {
       return;
     }
     applyPreviewServerSnapshot(threadRef, snapshot);
-    useRightPanelStore.getState().openBrowser(threadRef, snapshot.tabId);
+    revealClickedPreviewTab(threadRef, snapshot.tabId);
   });
 }
 
