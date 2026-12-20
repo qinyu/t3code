@@ -9436,15 +9436,15 @@
   "da7dbb06eb0521bc": "Последняя версия",
   "1d45e88138b4a837": "Обновление готово к загрузке",
   "f44a122983fb1952": "Обновление готово к установке",
-  "002fff97dcf8b8b0": [
+  "e047ef8a4e36d18f": [
     "Install update ",
     ["version"],
-    " and restart T3 Code (Beta)?\n\nCurrent version: ",
+    " and restart T3 Code (Codeup)?\n\nCurrent version: ",
     ["current"],
     "\n\nAny running tasks will be interrupted. Make sure you're ready before continuing."
   ],
-  "86988db717621a2b": [
-    "Install update and restart T3 Code (Beta)?\n\nCurrent version: ",
+  "9645598c2ef631a0": [
+    "Install update and restart T3 Code (Codeup)?\n\nCurrent version: ",
     ["current"],
     "\n\nAny running tasks will be interrupted. Make sure you're ready before continuing."
   ],

@@ -21,6 +21,8 @@ import {
   BuildCommandFailedError,
   readWorkspaceConfig,
   createBuildConfig,
+  resolveDesktopDisplayName,
+  resolveDesktopProductName,
   DESKTOP_FILE_EXCLUSIONS,
   packWindowsServerAsar,
   pruneOnnxBindings,
@@ -406,6 +408,42 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.notInclude(stable, "${version}");
       assert.notInclude(nightly, "${version}");
       assert.notEqual(stable, nightly);
+    }).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "pingdotgg/t3code" } }),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("shows Codeup on a fork macOS build without renaming the packaged app", () =>
+    Effect.gen(function* () {
+      const forkTag = "v0.1.18-nightly.20261220.6504-codeup";
+      assert.equal(resolveDesktopProductName("0.1.18"), "T3 Code (Beta)");
+      assert.equal(resolveDesktopDisplayName("0.1.18", forkTag), "T3 Code (Codeup)");
+      assert.equal(resolveDesktopDisplayName("0.1.18", ""), "T3 Code (Beta)");
+      assert.equal(
+        resolveDesktopDisplayName("0.1.18-nightly.20261220.6504", forkTag),
+        "T3 Code (Nightly)",
+      );
+
+      const config = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "0.1.18",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+
+      assert.equal(config.productName, "T3 Code (Beta)");
+      assert.equal(
+        (config.mac as { extendInfo: { CFBundleDisplayName: string } }).extendInfo
+          .CFBundleDisplayName,
+        resolveDesktopDisplayName("0.1.18"),
+      );
     }).pipe(
       Effect.provide(
         ConfigProvider.layer(

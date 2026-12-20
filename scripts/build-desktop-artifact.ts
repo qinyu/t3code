@@ -2908,6 +2908,17 @@ export function resolveDesktopProductName(version: string): string {
     : (desktopPackageJson.productName ?? "T3 Code");
 }
 
+export function resolveDesktopDisplayName(
+  version: string,
+  forkReleaseTag = process.env.T3CODE_FORK_RELEASE_TAG?.trim() ?? "",
+): string {
+  const productName = resolveDesktopProductName(version);
+  if (productName === "T3 Code (Nightly)" || !forkReleaseTag.endsWith("-codeup")) {
+    return productName;
+  }
+  return "T3 Code (Codeup)";
+}
+
 export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   platform: typeof BuildPlatform.Type,
   target: string,
@@ -3016,6 +3027,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
           "T3 Code lets commands run by terminals and coding agents control other apps.",
         NSSpeechRecognitionUsageDescription:
           "T3 Code transcribes your dictation on this Mac when you choose Apple Speech.",
+        CFBundleDisplayName: resolveDesktopDisplayName(version),
         // macOS lists an app under Default web browser only when it opens web
         // pages as documents as well as http and https links (see protocols).
         CFBundleDocumentTypes: [

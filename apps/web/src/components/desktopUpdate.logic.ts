@@ -234,14 +234,14 @@ export function getDesktopUpdateInstallConfirmationMessage(
     const target = version === null ? null : desktopUpdateDisplayVersion(version, forkRelease);
     return target
       ? resolve(
-          msg`Install update ${{ version: target }} and restart T3 Code (Beta)?
+          msg`Install update ${{ version: target }} and restart T3 Code (Codeup)?
 
 Current version: ${{ current }}
 
 Any running tasks will be interrupted. Make sure you're ready before continuing.`,
         )
       : resolve(
-          msg`Install update and restart T3 Code (Beta)?
+          msg`Install update and restart T3 Code (Codeup)?
 
 Current version: ${{ current }}
 

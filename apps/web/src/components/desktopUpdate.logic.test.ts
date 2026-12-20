@@ -118,7 +118,7 @@ describe("desktop update button state", () => {
       "v0.1.18-nightly.20261220.6504-codeup",
     );
     const confirmation = getDesktopUpdateInstallConfirmationMessage(state, undefined, forkRelease);
-    expect(confirmation).toContain("T3 Code (Beta)");
+    expect(confirmation).toContain("T3 Code (Codeup)");
     expect(confirmation).toContain("v0.1.18-nightly.20261219.6491-codeup");
     expect(confirmation).toContain("v0.1.18-nightly.20261220.6504-codeup");
     expect(getDesktopUpdateInstallConfirmationMessage(state)).toContain("restart T3 Code?");
