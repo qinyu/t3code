@@ -31,8 +31,8 @@ concurrency:
 
 env:
   UPSTREAM_REPO: pingdotgg/t3code
-  PATCH_BRANCHES: cursor/group-codeup-b53f cursor/group-preview-b53f cursor/group-desktop-codeup-b53f
-  PATCH_COMMITS: 4a6897b378be9da48a2666a485b1559eba14c046 18411779f8185dddacd109ee38be607f999aca52 ffd9317152c7e60f0dd644988ba2a5b96d694003
+  PATCH_BRANCHES: cursor/group-codeup-6533-b53f cursor/group-preview-6533-b53f cursor/group-desktop-codeup-6533-b53f
+  PATCH_COMMITS: b0a9172c456ade244342011f4106fd3cadf60e3b 87e4e5683df43427ad727f4b9b15090367e599a8 85a39ea5127c1c9f5b4a9ff7c793a60982257370
 
 jobs:
   check:
