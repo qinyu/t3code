@@ -8,6 +8,7 @@ import {
   getDesktopUpdateReleaseHistoryUrl,
   getDesktopUpdateReleaseUrl,
 } from "../desktopUpdate.logic";
+import { desktopUpdateDisplayVersion } from "../../forkAbout";
 import type { MessageResolver } from "../../i18n/messages";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { openDesktopUpdateReleaseNotes } from "../desktopUpdate.toast";
@@ -79,7 +80,9 @@ export function SidebarUpdateReleaseNotes({
         <div className="text-sm leading-5 font-medium">{getDesktopUpdateCardTitle(state, m)}</div>
         {version ? (
           <div className="mt-0.5 text-xs leading-4 text-muted-foreground">
-            {releasedAt ? `${version} · ${formatReleaseAge(releasedAt, m)}` : version}
+            {releasedAt
+              ? `${desktopUpdateDisplayVersion(version)} · ${formatReleaseAge(releasedAt, m)}`
+              : desktopUpdateDisplayVersion(version)}
           </div>
         ) : null}
       </div>
@@ -106,8 +109,8 @@ export function SidebarUpdateReleaseNotes({
                 releaseNote.version !== version && (
                   <h3 className="mb-1 text-xs leading-4 font-medium text-muted-foreground">
                     {releaseNote.releasedAt
-                      ? `${releaseNote.version} · ${formatReleaseAge(releaseNote.releasedAt, m)}`
-                      : releaseNote.version}
+                      ? `${desktopUpdateDisplayVersion(releaseNote.version)} · ${formatReleaseAge(releaseNote.releasedAt, m)}`
+                      : desktopUpdateDisplayVersion(releaseNote.version)}
                   </h3>
                 )
               ) : (
@@ -116,7 +119,7 @@ export function SidebarUpdateReleaseNotes({
                     <T>What's changed</T>
                   ) : (
                     <T>
-                      Changes in <Var>{releaseNote.version}</Var>
+                      Changes in <Var>{desktopUpdateDisplayVersion(releaseNote.version)}</Var>
                     </T>
                   )}
                 </h3>

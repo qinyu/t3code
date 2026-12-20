@@ -91,20 +91,35 @@ export class DesktopEnvironment extends Context.Service<
 
 const APP_BASE_NAME = "T3 Code";
 
+declare const __T3CODE_FORK_RELEASE_TAG__: string | undefined;
+
+function bakedForkReleaseTag(): string {
+  return typeof __T3CODE_FORK_RELEASE_TAG__ === "undefined"
+    ? ""
+    : __T3CODE_FORK_RELEASE_TAG__.trim();
+}
+
 function resolveDesktopAppStageLabel(input: {
   readonly isDevelopment: boolean;
   readonly appVersion: string;
+  readonly forkReleaseTag?: string;
 }): DesktopAppStageLabel {
   if (input.isDevelopment) {
     return "Dev";
   }
 
-  return isNightlyDesktopVersion(input.appVersion) ? "Nightly" : "Beta";
+  if (isNightlyDesktopVersion(input.appVersion)) {
+    return "Nightly";
+  }
+
+  const forkReleaseTag = (input.forkReleaseTag ?? bakedForkReleaseTag()).trim();
+  return forkReleaseTag.endsWith("-codeup") ? "Codeup" : "Beta";
 }
 
 export function resolveDesktopAppBranding(input: {
   readonly isDevelopment: boolean;
   readonly appVersion: string;
+  readonly forkReleaseTag?: string;
 }): DesktopAppBranding {
   const stageLabel = resolveDesktopAppStageLabel(input);
   return {

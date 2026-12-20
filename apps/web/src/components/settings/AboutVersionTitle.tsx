@@ -7,7 +7,11 @@ import { InlineButton } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-export function AboutVersionTitle() {
+export function AboutVersionTitle(props?: {
+  readonly forkRelease?: { readonly repository: string; readonly tag: string } | null;
+}) {
+  const forkRelease = props?.forkRelease ?? null;
+  const versionLabel = forkRelease ? `${forkRelease.repository} ${forkRelease.tag}` : APP_VERSION;
   const gt = useGT();
   const messages = useMessages();
   const { copyToClipboard } = useCopyToClipboard<void>({
@@ -37,10 +41,14 @@ export function AboutVersionTitle() {
           render={
             <InlineButton
               tone="muted"
-              aria-label={gt`Copy version ${{ version: APP_VERSION }}`}
-              onClick={() => copyToClipboard(APP_VERSION, undefined)}
+              aria-label={gt`Copy version ${{ version: versionLabel }}`}
+              onClick={() => copyToClipboard(versionLabel, undefined)}
             >
-              {APP_VERSION}
+              {forkRelease ? (
+                <>{gt`${{ repository: forkRelease.repository }} ${{ tag: forkRelease.tag }}`}</>
+              ) : (
+                APP_VERSION
+              )}
             </InlineButton>
           }
           label={
