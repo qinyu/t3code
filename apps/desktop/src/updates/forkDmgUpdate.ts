@@ -364,7 +364,17 @@ APP_EXITED=0
 MOUNT=""
 bundle_busy() {
   kill -0 "$PID" 2>/dev/null && return 0
-  pgrep -f "$APP_PATH/Contents/MacOS/" >/dev/null 2>&1
+  # Bundle names contain parentheses, so match the path as a literal.
+  local listing line
+  listing="$(ps -ww -axo command=)" || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      *"$APP_PATH/Contents/"*) return 0 ;;
+    esac
+  done <<EOF
+$listing
+EOF
+  return 1
 }
 reopen_current() {
   if [ -d "$APP_PATH" ]; then
@@ -384,7 +394,12 @@ cleanup() {
 }
 trap cleanup EXIT
 elapsed=0
+waiting_logged=0
 while bundle_busy; do
+  if [ "$waiting_logged" -eq 0 ]; then
+    echo "waiting for bundle processes"
+    waiting_logged=1
+  fi
   if [ "$elapsed" -ge ${FORK_UPDATE_HELPER_WAIT_SECONDS} ]; then
     echo "timed out waiting for $APP_PATH; leaving app unchanged"
     exit 1
