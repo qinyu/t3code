@@ -229,4 +229,122 @@ it.layer(layer)("PreviewManager", (it) => {
       expect(list.sessions.map((s) => s.tabId)).toEqual([b.tabId]);
     }),
   );
+
+  it.effect("reuses a same-URL tab in the thread unless reuseExistingTab is false", () =>
+    Effect.gen(function* () {
+      const threadId = freshThreadId();
+      const otherThreadId = freshThreadId();
+      const manager = yield* PreviewManager.PreviewManager;
+      const first = yield* manager.open({ threadId, url: "localhost:5173" });
+      const reused = yield* manager.open({ threadId, url: "http://localhost:5173/" });
+      expect(reused.tabId).toBe(first.tabId);
+      expect(reused.reveal).toBe(true);
+      expect((yield* manager.list({ threadId })).sessions).toHaveLength(1);
+
+      const forced = yield* manager.open({
+        threadId,
+        url: "http://localhost:5173/",
+        reuseExistingTab: false,
+      });
+      expect(forced.tabId).not.toBe(first.tabId);
+
+      const otherUrl = yield* manager.open({ threadId, url: "http://localhost:3000" });
+      expect(otherUrl.tabId).not.toBe(first.tabId);
+
+      const otherThread = yield* manager.open({
+        threadId: otherThreadId,
+        url: "http://localhost:5173/",
+      });
+      expect(otherThread.tabId).not.toBe(first.tabId);
+      expect((yield* manager.list({ threadId: otherThreadId })).sessions).toHaveLength(1);
+    }),
+  );
+
+  it.effect("does not let an agent open steal another agent's same-URL tab", () =>
+    Effect.gen(function* () {
+      const threadId = freshThreadId();
+      const manager = yield* PreviewManager.PreviewManager;
+      const owned = yield* manager.open({
+        threadId,
+        url: "http://localhost:5173/",
+        runtime: "server",
+        automationOwner: "agent-a",
+        reuseExistingTab: false,
+      });
+      const unclaimed = yield* manager.open({
+        threadId,
+        url: "http://localhost:4173/",
+        runtime: "server",
+      });
+      const reusedUnclaimed = yield* manager.open({
+        threadId,
+        url: "localhost:4173",
+        runtime: "server",
+        automationOwner: "agent-b",
+      });
+      expect(reusedUnclaimed.tabId).toBe(unclaimed.tabId);
+
+      const isolated = yield* manager.open({
+        threadId,
+        url: "http://localhost:5173/",
+        runtime: "server",
+        automationOwner: "agent-b",
+      });
+      expect(isolated.tabId).not.toBe(owned.tabId);
+    }),
+  );
+
+  it.effect("reuses a tab after a redirect when the original URL is opened again", () =>
+    Effect.gen(function* () {
+      const threadId = freshThreadId();
+      const manager = yield* PreviewManager.PreviewManager;
+      const first = yield* manager.open({
+        threadId,
+        url: "https://example.com/mr/178",
+        reveal: true,
+      });
+      yield* manager.reportStatus({
+        threadId,
+        tabId: first.tabId,
+        navStatus: {
+          _tag: "Success",
+          url: "https://login.example.com/?next=https%3A%2F%2Fexample.com%2Fmr%2F178",
+          title: "Sign in",
+        },
+        canGoBack: true,
+        canGoForward: false,
+      });
+
+      const reused = yield* manager.open({
+        threadId,
+        url: "https://example.com/mr/178",
+        reveal: true,
+      });
+      expect(reused.tabId).toBe(first.tabId);
+      expect(reused.reveal).toBe(true);
+      expect((yield* manager.list({ threadId })).sessions).toHaveLength(1);
+    }),
+  );
+
+  it.effect("updates requestedUrl when the address bar navigates to a new page", () =>
+    Effect.gen(function* () {
+      const threadId = freshThreadId();
+      const manager = yield* PreviewManager.PreviewManager;
+      const first = yield* manager.open({ threadId, url: "https://example.com/mr/178" });
+      yield* manager.reportStatus({
+        threadId,
+        tabId: first.tabId,
+        navStatus: { _tag: "Success", url: "https://example.com/docs", title: "Docs" },
+        requestedUrl: "https://example.com/docs",
+        canGoBack: true,
+        canGoForward: false,
+      });
+
+      const original = yield* manager.open({ threadId, url: "https://example.com/mr/178" });
+      expect(original.tabId).not.toBe(first.tabId);
+
+      const reusedDocs = yield* manager.open({ threadId, url: "https://example.com/docs" });
+      expect(reusedDocs.tabId).toBe(first.tabId);
+    }),
+  );
 });

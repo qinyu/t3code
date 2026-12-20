@@ -2614,4 +2614,141 @@ describe("PreviewManager", () => {
       }),
     ),
   );
+
+  effectIt.effect("reuses a same-URL tab in the thread unless reuseExistingTab is false", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const first = yield* manager.open({
+          threadId: "thread-a",
+          url: "https://example.com/mr/178",
+        });
+        expect(first.reveal).toBe(true);
+
+        const reused = yield* manager.open({
+          threadId: "thread-a",
+          url: "https://example.com/mr/178",
+        });
+        expect(reused.tabId).toBe(first.tabId);
+        expect(reused.reveal).toBe(true);
+        expect(yield* manager.listTabs("thread-a")).toHaveLength(1);
+
+        const forced = yield* manager.open({
+          threadId: "thread-a",
+          url: "https://example.com/mr/178",
+          reuseExistingTab: false,
+        });
+        expect(forced.tabId).not.toBe(first.tabId);
+
+        const otherUrl = yield* manager.open({
+          threadId: "thread-a",
+          url: "https://example.com/other",
+        });
+        expect(otherUrl.tabId).not.toBe(first.tabId);
+
+        const otherThread = yield* manager.open({
+          threadId: "thread-b",
+          url: "https://example.com/mr/178",
+        });
+        expect(otherThread.tabId).not.toBe(first.tabId);
+        expect(yield* manager.listTabs("thread-b")).toHaveLength(1);
+      }),
+    ),
+  );
+
+  effectIt.effect("reuses a tab after a redirect when the original URL is opened again", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const preview = makeFaviconWebContents({ url: "about:blank" });
+        fromId.mockReturnValue(preview.webContents);
+        const opened = yield* manager.open({
+          threadId: "thread-redirect",
+          tabId: "tab_reuse_redirect",
+          url: "https://example.com/mr/178",
+        });
+        preview.setUrl("https://example.com/mr/178");
+        yield* manager.registerWebview(opened.tabId, 42);
+
+        const redirected = yield* Deferred.make<void>();
+        yield* manager.subscribeStateChanges((tabId, state) =>
+          tabId === opened.tabId &&
+          state.navStatus.kind !== "Idle" &&
+          state.navStatus.url.startsWith("https://login.example.com/")
+            ? Deferred.succeed(redirected, undefined)
+            : Effect.void,
+        );
+        preview.setUrl("https://login.example.com/?next=https%3A%2F%2Fexample.com%2Fmr%2F178");
+        preview.listeners.get("did-navigate")?.({} as never);
+        yield* Deferred.await(redirected);
+
+        const afterRedirect = yield* manager.getTab(opened.tabId);
+        expect(afterRedirect.requestedUrl).toBe("https://example.com/mr/178");
+        expect(afterRedirect.navStatus).toMatchObject({
+          url: "https://login.example.com/?next=https%3A%2F%2Fexample.com%2Fmr%2F178",
+        });
+
+        const reused = yield* manager.open({
+          threadId: "thread-redirect",
+          url: "https://example.com/mr/178",
+        });
+        expect(reused.tabId).toBe(opened.tabId);
+        expect(yield* manager.listTabs("thread-redirect")).toHaveLength(1);
+      }),
+    ),
+  );
+
+  effectIt.effect("does not let an agent open steal another agent's same-URL tab", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const owned = yield* manager.open({
+          threadId: "thread-owner",
+          url: "https://example.com/owned",
+          automationOwner: "agent-a",
+          reuseExistingTab: false,
+        });
+        const unclaimed = yield* manager.open({
+          threadId: "thread-owner",
+          url: "https://example.com/free",
+        });
+        const reusedUnclaimed = yield* manager.open({
+          threadId: "thread-owner",
+          url: "https://example.com/free",
+          automationOwner: "agent-b",
+        });
+        expect(reusedUnclaimed.tabId).toBe(unclaimed.tabId);
+
+        const isolated = yield* manager.open({
+          threadId: "thread-owner",
+          url: "https://example.com/owned",
+          automationOwner: "agent-b",
+        });
+        expect(isolated.tabId).not.toBe(owned.tabId);
+      }),
+    ),
+  );
+
+  effectIt.effect("updates requestedUrl when the address bar navigates to a new page", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const opened = yield* manager.open({
+          threadId: "thread-nav",
+          tabId: "tab_address_bar",
+          url: "https://example.com/mr/178",
+        });
+        yield* manager.navigate(opened.tabId, "https://example.com/docs");
+        expect((yield* manager.getTab(opened.tabId)).requestedUrl).toBe("https://example.com/docs");
+
+        const original = yield* manager.open({
+          threadId: "thread-nav",
+          url: "https://example.com/mr/178",
+        });
+        expect(original.tabId).not.toBe(opened.tabId);
+
+        const reusedDocs = yield* manager.open({
+          threadId: "thread-nav",
+          url: "https://example.com/docs",
+        });
+        expect(reusedDocs.tabId).toBe(opened.tabId);
+      }),
+    ),
+  );
 });
