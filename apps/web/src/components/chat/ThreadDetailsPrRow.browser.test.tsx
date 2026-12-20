@@ -22,6 +22,11 @@ const state = vi.hoisted(() => ({
   status: "success" as PullRequestCheck["status"],
   extraStatus: null as PullRequestCheck["status"] | null,
   mergeMethods: ["merge"] as Array<"merge" | "squash" | "rebase">,
+  provider: "github",
+  reviewDecision: "approved" as string | null,
+  mergeAllowed: true,
+  checkUrl: null as string | null,
+  refresh: vi.fn(),
   perform: vi.fn(),
   newThread: vi.fn(),
   prepareThread: vi.fn(),
@@ -55,6 +60,7 @@ vi.mock(import("~/state/entities"), async (importOriginal) => ({
 vi.mock(import("~/state/issues"), () => ({ useLinkedIssueDetail: () => null }));
 
 const queryData = () => ({
+  provider: state.provider,
   projectId: ProjectId.make("project"),
   workspaceRoot: "/workspace",
   url: "https://github.com/owner/repo/pull/1",
@@ -64,6 +70,7 @@ const queryData = () => ({
   isDraft: state.isDraft,
   headSha: state.headSha,
   mergeability: "mergeable",
+  reviewDecision: state.reviewDecision,
   headBranch: "feature",
   baseBranch: "main",
   changedFiles: 1,
@@ -73,14 +80,21 @@ const queryData = () => ({
     name: `CI-${status}`,
     status,
     description: null,
-    url: null,
+    url: state.checkUrl,
   })),
-  capabilities: { actions: ["merge", "ready"], mergeMethods: state.mergeMethods },
-  viewerPermissions: { actions: ["merge", "ready"] },
+  capabilities: {
+    actions: ["merge", "ready"],
+    mergeMethods: state.mergeMethods,
+    review: { verdicts: ["comment", "approve", "request-changes"] },
+  },
+  viewerPermissions: {
+    actions: ["merge", "ready"],
+    verdicts: ["comment", "approve", "request-changes"],
+  },
   mergeCapabilities: {
-    merge: state.mergeMethods.includes("merge"),
-    squash: state.mergeMethods.includes("squash"),
-    rebase: state.mergeMethods.includes("rebase"),
+    merge: state.mergeAllowed && state.mergeMethods.includes("merge"),
+    squash: state.mergeAllowed && state.mergeMethods.includes("squash"),
+    rebase: state.mergeAllowed && state.mergeMethods.includes("rebase"),
   },
 });
 vi.mock(import("~/state/query"), async (importOriginal) => ({
@@ -88,7 +102,7 @@ vi.mock(import("~/state/query"), async (importOriginal) => ({
   useEnvironmentQuerySelector: ((_atom: unknown, select: (result: unknown) => unknown) =>
     select(AsyncResult.success(queryData()))) as never,
   useEnvironmentQueryIsNewer: () => true,
-  useEnvironmentQueryRefresh: () => ({ refresh: vi.fn(), isPending: () => false }),
+  useEnvironmentQueryRefresh: () => ({ refresh: state.refresh, isPending: () => false }),
   useEnvironmentQuery: (() => ({
     data: {
       code: { additions: 1, deletions: 0 },
@@ -240,6 +254,11 @@ async function setup() {
   state.status = "success";
   state.extraStatus = null;
   state.mergeMethods = ["merge"];
+  state.provider = "github";
+  state.reviewDecision = "approved";
+  state.mergeAllowed = true;
+  state.checkUrl = null;
+  state.refresh.mockReset();
   state.projects = [];
   state.pullRequests = [];
   state.projectMergeMethods = {};
@@ -314,6 +333,101 @@ it.each([
   expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain(
     `using ${expected}`,
   );
+});
+
+it("offers one Codeup +1 control and hides refresh, report, and Needs +1", async () => {
+  await using screen = await setup();
+  state.provider = "codeup";
+  state.reviewDecision = "review-required";
+  state.mergeAllowed = false;
+  state.checkUrl = "https://flow.example/report";
+  await act(async () => {
+    await screen.rerender(
+      <ThreadDetailsPrRow
+        environmentId={EnvironmentId.make("environment")}
+        pr={null}
+        number={1}
+        status={null}
+        project={repositoryProject}
+        label="Test PR"
+        onOpen={vi.fn()}
+      />,
+    );
+  });
+  const labels = [...screen.container.querySelectorAll("button")].map((button) =>
+    button.textContent?.trim(),
+  );
+  expect(labels).toContain("+1");
+  expect(labels.some((label) => label?.includes("Needs +1"))).toBe(false);
+  expect(labels).not.toContain("Refresh");
+  expect(labels).not.toContain("Report");
+  expect(labels).not.toContain("Merge");
+  await clickButton(screen.container, "+1");
+  const dialog = document.querySelector('[role="alertdialog"]')!;
+  await clickButton(dialog, "+1");
+  expect(state.perform).toHaveBeenCalledWith(
+    expect.objectContaining({
+      input: expect.objectContaining({
+        verdict: "approve",
+        body: "",
+        comments: [],
+      }),
+    }),
+  );
+  const approved = [...screen.container.querySelectorAll("button")].find(
+    (button) => button.textContent?.includes("+1") && button.disabled,
+  );
+  expect(approved?.textContent).toContain("+1");
+  expect(approved?.querySelector("svg")).not.toBeNull();
+});
+
+it("shows a short disabled Codeup merge hint for conflict and unreadiness", async () => {
+  await using screen = await setup();
+  state.provider = "codeup";
+  state.mergeAllowed = false;
+  state.status = "pending";
+  await act(async () => {
+    await screen.rerender(
+      <ThreadDetailsPrRow
+        environmentId={EnvironmentId.make("environment")}
+        pr={null}
+        number={1}
+        status={null}
+        project={repositoryProject}
+        label="Test PR"
+        onOpen={vi.fn()}
+      />,
+    );
+  });
+  const notReady = [...screen.container.querySelectorAll("button")].find(
+    (button) => button.textContent?.trim() === "Not ready",
+  );
+  expect(notReady?.disabled).toBe(true);
+  expect(
+    [...screen.container.querySelectorAll("button")].some((button) =>
+      button.textContent?.includes("Merge"),
+    ),
+  ).toBe(false);
+});
+
+it("confirms a ready Codeup merge keeps a merge commit", async () => {
+  await using screen = await setup();
+  state.provider = "codeup";
+  await act(async () => {
+    await screen.rerender(
+      <ThreadDetailsPrRow
+        environmentId={EnvironmentId.make("environment")}
+        pr={null}
+        number={1}
+        status={null}
+        project={repositoryProject}
+        label="Test PR"
+        onOpen={vi.fn()}
+      />,
+    );
+  });
+  await clickButton(screen.container, "Merge");
+  expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain("no-fast-forward");
 });
 
 it("lays a right-to-left title out right to left in the row's card, so a long one keeps its opening words", async () => {

@@ -56,7 +56,7 @@ export function ThreadDetailsControl({
   panel?: boolean;
   part?: keyof typeof parts;
   multiline?: boolean;
-  tone?: "default" | "muted" | "primary" | "destructive";
+  tone?: "default" | "muted" | "primary" | "destructive" | "success";
 }) {
   const control = useRender({
     defaultTagName: "button",
@@ -75,6 +75,7 @@ export function ThreadDetailsControl({
             "bg-black/[0.035] text-foreground/80 hover:text-foreground hover:!bg-black/[0.06] data-pressed:!bg-black/[0.06] dark:bg-white/[0.08] dark:hover:!bg-white/[0.12] dark:data-pressed:!bg-white/[0.12]",
           tone === "destructive" &&
             "text-destructive hover:text-destructive data-pressed:text-destructive",
+          tone === "success" && "text-success hover:text-success data-pressed:text-success",
           // Keep the inset focus ring clear of the 20px PR labels.
           (part === "heading" ||
             part === "checks" ||

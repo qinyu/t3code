@@ -1,5 +1,6 @@
 import * as AzureDevOps from "@t3tools/source-control-azure-devops/shared/definition";
 import * as Bitbucket from "@t3tools/source-control-bitbucket/shared/definition";
+import * as Codeup from "@t3tools/source-control-codeup/shared/definition";
 import { makeSourceControlDefinitionRegistry } from "@t3tools/source-control-core/shared/definition";
 import * as CursorOrigin from "@t3tools/source-control-cursor-origin/shared/definition";
 import * as Forgejo from "@t3tools/source-control-forgejo/shared/definition";
@@ -9,12 +10,12 @@ import * as GitLab from "@t3tools/source-control-gitlab/shared/definition";
 import * as TanStackSource from "@t3tools/source-control-tanstack-source/shared/definition";
 
 export { canonicalizePullRequestUrl as canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-gitcafe/shared/definition";
+export { applyCodeupSettings } from "@t3tools/source-control-codeup/shared/definition";
 
 /**
- * GitHub comes first as the client default for unknown hosts. GitCafe, TanStack Source and Origin
- * claim URLs first: GitHub and Forgejo accept the same routes on any hostname. GitLab's `/-/` routes
- * claim before GitHub's, which a nested project path can also match. TanStack Source is a
- * private beta: every reader knows its URLs, and only a server with its flag on offers the forge.
+ * GitHub stays the default for unknown hosts. GitCafe, TanStack Source, Origin, and Codeup
+ * claim their URL routes before GitHub and Forgejo, which accept the same paths on any host.
+ * GitLab `/-/` routes claim before GitHub. TanStack Source stays behind its server flag.
  */
 export const builtInSourceControlDefinitions = makeSourceControlDefinitionRegistry(
   [
@@ -23,6 +24,7 @@ export const builtInSourceControlDefinitions = makeSourceControlDefinitionRegist
     GitLab.definition,
     GitCafe.definition,
     TanStackSource.definition,
+    Codeup.definition,
     Forgejo.definition,
     Bitbucket.definition,
     AzureDevOps.definition,
@@ -32,10 +34,12 @@ export const builtInSourceControlDefinitions = makeSourceControlDefinitionRegist
       GitCafe.definition.kind,
       TanStackSource.definition.kind,
       CursorOrigin.definition.kind,
+      Codeup.definition.kind,
       AzureDevOps.definition.kind,
       GitLab.definition.kind,
     ],
     recognizeRemotesIn: [
+      Codeup.definition.kind,
       GitCafe.definition.kind,
       TanStackSource.definition.kind,
       CursorOrigin.definition.kind,
