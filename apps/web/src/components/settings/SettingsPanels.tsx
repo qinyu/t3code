@@ -44,6 +44,7 @@ import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
+import { desktopUpdateDisplayVersion, readForkAboutRelease } from "../../forkAbout";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
@@ -183,7 +184,9 @@ const QUIT_CONFIRMATION_MODE_LABELS: Record<QuitConfirmationMode, string> = {
 };
 
 const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
-function AboutVersionSection() {
+export function AboutVersionSection(props?: {
+  readonly forkRelease?: { readonly repository: string; readonly tag: string } | null;
+}) {
   const setting = useSearchableSetting();
   const gt = useGT();
   const messages = useMessages();
@@ -201,6 +204,7 @@ function AboutVersionSection() {
   const checkProviderUpdates = useCheckProviderUpdates();
 
   const hasDesktopBridge = typeof window !== "undefined" && Boolean(window.desktopBridge);
+  const forkRelease = props?.forkRelease === undefined ? readForkAboutRelease() : props.forkRelease;
   const selectedUpdateChannel = updateState?.channel ?? "latest";
   // The desktop updates this machine, whose policy the primary environment reports.
   const primaryPolicy = usePrimaryManagedPolicy();
@@ -309,8 +313,8 @@ function AboutVersionSection() {
   const description =
     updateState?.status === "manual" && updateState.availableVersion && !updatesDenial ? (
       <>
-        {gt`Update ${{ version: updateState.availableVersion }} available`}.{" "}
-        {messages(manualUpdateGuidance)}{" "}
+        {gt`Update ${{ version: desktopUpdateDisplayVersion(updateState.availableVersion) }} available`}
+        . {messages(manualUpdateGuidance)}{" "}
         <Button
           size="xs"
           variant="link"
@@ -333,8 +337,12 @@ function AboutVersionSection() {
     <>
       <SettingsRow
         id={setting("app-version").id}
-        title={<AboutVersionTitle />}
-        description={description}
+        title={<AboutVersionTitle forkRelease={forkRelease} />}
+        description={
+          forkRelease === null
+            ? description
+            : gt`Unofficial Codeup build. Updates come from ${{ repository: forkRelease.repository }} *-codeup prereleases.`
+        }
         managed={updatesDenial}
         control={
           <Tooltip>
@@ -354,7 +362,7 @@ function AboutVersionSection() {
           </Tooltip>
         }
       />
-      {hasDesktopBridge ? (
+      {hasDesktopBridge && forkRelease === null ? (
         <SettingsRow
           {...setting("update-track")}
           description={
