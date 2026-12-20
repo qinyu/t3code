@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { useRef, useSyncExternalStore, use } from "react";
+import { syncRegisteredSourceControlHosts } from "@t3tools/client-runtime/source-control-clients";
+import { useEffect, useRef, useSyncExternalStore, use } from "react";
 import { useSyncExternalStoreWithSelector } from "use-sync-external-store/with-selector";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
@@ -541,6 +542,7 @@ export function readEnvironmentSettings(environmentId: EnvironmentId): UnifiedSe
   const serverSettings =
     appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)) ??
     DEFAULT_SERVER_SETTINGS;
+  syncRegisteredSourceControlHosts(serverSettings);
   return mergeEnvironmentSettings(serverSettings, getClientSettings());
 }
 
@@ -549,7 +551,12 @@ export function useEnvironmentSettings<T = UnifiedSettings>(
   selector?: (settings: UnifiedSettings) => T,
 ): T {
   const serverSettings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
-  return useMergedSettings(serverSettings ?? DEFAULT_SERVER_SETTINGS, selector);
+  const resolved = serverSettings ?? DEFAULT_SERVER_SETTINGS;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Registers Codeup Region hosts from Settings so client remote recognition matches the server.
+  useEffect(() => {
+    syncRegisteredSourceControlHosts(resolved);
+  }, [resolved]);
+  return useMergedSettings(resolved, selector);
 }
 
 export function usePersistEnvironmentProviderInstanceMutation(environmentId: EnvironmentId) {
