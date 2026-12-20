@@ -29,6 +29,7 @@ interface OpenPreviewSessionInput<E> {
   zoomFactor?: PreviewZoomFactor;
   colorScheme?: PreviewAppearancePreference;
   runtime?: PreviewRuntime;
+  reuseExistingTab?: boolean;
 }
 
 export async function openPreviewSession<E>(
@@ -56,6 +57,7 @@ export async function openPreviewSession<E>(
             zoomFactor: input.zoomFactor ?? defaults.zoomFactor,
             colorScheme: input.colorScheme ?? defaults.appearance,
           }),
+      ...(input.reuseExistingTab === undefined ? {} : { reuseExistingTab: input.reuseExistingTab }),
     },
   });
   if (result._tag === "Failure") {

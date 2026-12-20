@@ -2,6 +2,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   normalizePreviewUrl,
+  previewOpenUrlMatches,
+  previewReuseBlockedByOwner,
+  previewUrlsMatch,
   PreviewUrlNormalizationError,
   resolveAddressBarInput,
   previewPdfAssetUrl,
@@ -204,5 +207,34 @@ describe("normalizePreviewUrl", () => {
     }
     expect(normalizePreviewUrl("localhost:3000")).toBe("http://localhost:3000/");
     expect(normalizePreviewUrl("devbox:8080")).toBe("https://devbox:8080/");
+  });
+
+  it("matches equivalent preview URLs after normalization", () => {
+    expect(previewUrlsMatch("localhost:5173", "http://localhost:5173/")).toBe(true);
+    expect(previewUrlsMatch("https://example.com", "https://example.com/")).toBe(true);
+    expect(previewUrlsMatch("https://example.com/a", "https://example.com/b")).toBe(false);
+  });
+
+  it("matches an open URL against the current page or the original request", () => {
+    expect(
+      previewOpenUrlMatches({
+        url: "https://example.com/mr/178",
+        currentUrl: "https://login.example.com/?next=https%3A%2F%2Fexample.com%2Fmr%2F178",
+        requestedUrl: "https://example.com/mr/178",
+      }),
+    ).toBe(true);
+    expect(
+      previewOpenUrlMatches({
+        url: "https://example.com/mr/178",
+        currentUrl: "https://login.example.com/?next=https%3A%2F%2Fexample.com%2Fmr%2F178",
+      }),
+    ).toBe(false);
+  });
+
+  it("blocks reuse when another owner holds the tab", () => {
+    expect(previewReuseBlockedByOwner("agent-b", "agent-a")).toBe(true);
+    expect(previewReuseBlockedByOwner("agent-a", "agent-a")).toBe(false);
+    expect(previewReuseBlockedByOwner("agent-b", undefined)).toBe(false);
+    expect(previewReuseBlockedByOwner(undefined, "agent-a")).toBe(false);
   });
 });

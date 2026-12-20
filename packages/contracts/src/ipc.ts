@@ -641,6 +641,8 @@ export interface DesktopPreviewTabState {
   /** A streamed viewer's panel size, which a fill tab takes while no desktop window shows it. */
   viewerSize: { readonly width: number; readonly height: number } | null;
   favicon?: DesktopPreviewFavicon;
+  /** Last URL this tab was asked to open; redirects leave it unchanged. */
+  requestedUrl?: string;
   updatedAt: string;
 }
 
