@@ -51,10 +51,10 @@ import {
   installForkDmgUpdate,
   installForkWindowsNsisUpdate,
   quitAfterForkInstall,
-  readForkUpdateBuildConfig,
 } from "./forkDmgUpdater.ts";
 import {
   forkOfferIsNewerThanBuild,
+  readForkUpdateBuildConfig,
   shouldUseForkUpdates,
   type ForkDmgOffer,
 } from "./forkDmgUpdate.ts";

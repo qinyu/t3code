@@ -14,13 +14,13 @@ describe("AboutVersionSection", () => {
       <AboutVersionSection
         forkRelease={{
           repository: "qinyu/t3code",
-          tag: "v0.1.18-nightly.20261219.6465-codeup",
+          tag: "v0.1.18-nightly.20261219.6491-codeup",
         }}
       />,
     );
 
     expect(
-      screen.getByText("qinyu/t3code v0.1.18-nightly.20261219.6465-codeup").query(),
+      screen.getByText("qinyu/t3code v0.1.18-nightly.20261219.6491-codeup").query(),
     ).not.toBeNull();
     expect(screen.getByText(/Unofficial Codeup build/).query()).not.toBeNull();
     expect(screen.getByRole("button", { name: "Check for Updates" }).query()).not.toBeNull();

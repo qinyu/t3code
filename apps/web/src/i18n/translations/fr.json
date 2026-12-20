@@ -8634,6 +8634,18 @@
   "da7dbb06eb0521bc": "À jour",
   "1d45e88138b4a837": "Mise à jour prête à être téléchargée",
   "f44a122983fb1952": "Mise à jour prête à être installée",
+  "002fff97dcf8b8b0": [
+    "Install update ",
+    ["version"],
+    " and restart T3 Code (Beta)?\n\nCurrent version: ",
+    ["current"],
+    "\n\nAny running tasks will be interrupted. Make sure you're ready before continuing."
+  ],
+  "86988db717621a2b": [
+    "Install update and restart T3 Code (Beta)?\n\nCurrent version: ",
+    ["current"],
+    "\n\nAny running tasks will be interrupted. Make sure you're ready before continuing."
+  ],
   "3ac5c5f3a546423a": [
     "Installer la mise à jour ",
     ["version"],

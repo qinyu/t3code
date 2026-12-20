@@ -43,7 +43,7 @@ import { resolvePastedPath } from "@t3tools/shared/path";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
-import { readForkAboutRelease } from "../../forkAbout";
+import { desktopUpdateDisplayVersion, readForkAboutRelease } from "../../forkAbout";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
@@ -312,8 +312,8 @@ export function AboutVersionSection(props?: {
   const description =
     updateState?.status === "manual" && updateState.availableVersion && !updatesDenial ? (
       <>
-        {gt`Update ${{ version: updateState.availableVersion }} available`}.{" "}
-        {messages(manualUpdateGuidance)}{" "}
+        {gt`Update ${{ version: desktopUpdateDisplayVersion(updateState.availableVersion) }} available`}
+        . {messages(manualUpdateGuidance)}{" "}
         <Button
           size="xs"
           variant="link"

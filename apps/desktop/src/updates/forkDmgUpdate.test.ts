@@ -5,6 +5,7 @@ import {
   forkDmgInstallHelperArgs,
   forkOfferIsNewerThanBuild,
   forkReleaseVersion,
+  forkUpdateDisplayVersion,
   forkUpdateTargetRejection,
   forkWindowsNsisInstallDirectory,
   forkWindowsNsisInstallerArgs,
@@ -118,6 +119,15 @@ describe("fork DMG update selection", () => {
     expect(forkReleaseVersion("v0.1.18-nightly.20261219.6465-codeup")).toBe(
       "0.1.18-nightly.20261219.6465",
     );
+    expect(forkUpdateDisplayVersion("0.1.18", "v0.1.18-nightly.20261219.6491-codeup")).toBe(
+      "v0.1.18-nightly.20261219.6491-codeup",
+    );
+    expect(
+      forkUpdateDisplayVersion(
+        "0.1.18-nightly.20261220.6504",
+        "v0.1.18-nightly.20261219.6491-codeup",
+      ),
+    ).toBe("v0.1.18-nightly.20261220.6504-codeup");
     expect(
       forkOfferIsNewerThanBuild(
         "0.1.18-nightly.20261220.7000",

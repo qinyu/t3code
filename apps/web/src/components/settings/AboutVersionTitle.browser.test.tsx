@@ -10,7 +10,7 @@ describe("AboutVersionTitle", () => {
       <AboutVersionTitle
         forkRelease={{
           repository: "qinyu/t3code",
-          tag: "v0.1.18-nightly.20261219.6465-codeup",
+          tag: "v0.1.18-nightly.20261219.6491-codeup",
         }}
       />,
       // The title does not read the route.
@@ -18,7 +18,7 @@ describe("AboutVersionTitle", () => {
     );
 
     expect(
-      screen.getByText("qinyu/t3code v0.1.18-nightly.20261219.6465-codeup").query(),
+      screen.getByText("qinyu/t3code v0.1.18-nightly.20261219.6491-codeup").query(),
     ).not.toBeNull();
     expect(page.getByRole("combobox", { name: "Update track" }).query()).toBeNull();
     expect(page.getByText("Stable").query()).toBeNull();

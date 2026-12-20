@@ -15,6 +15,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { type M, mSource, msg } from "gt-react";
 
 import { APP_VERSION } from "~/branding";
+import { desktopUpdateDisplayVersion } from "~/forkAbout";
 import { environmentCatalog } from "~/connection/catalog";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { desktopUpdateStateAtom } from "~/state/desktopUpdate";
@@ -448,7 +449,7 @@ export function startDesktopUpdateLaunchNotice(m: M = mSource): () => void {
           type: "error",
           title: m(msg("Update did not apply")),
           description: m(
-            msg`T3 Code is still on ${{ current: APP_VERSION }}. Install ${{ version: notAppliedVersion }} again from the update button.`,
+            msg`T3 Code is still on ${{ current: desktopUpdateDisplayVersion(APP_VERSION) }}. Install ${{ version: desktopUpdateDisplayVersion(notAppliedVersion) }} again from the update button.`,
           ),
         }),
       );

@@ -19,7 +19,6 @@ import {
   forkWindowsUpdateTargetRejection,
   isAllowedForkUpdateUrl,
   parseSha256Sums,
-  resolveForkUpdateBuildConfig,
   resolveMacAppBundlePath,
   selectForkUpdateOffer,
   sha256Matches,
@@ -28,17 +27,7 @@ import {
   type ForkUpdateBuildConfig,
 } from "./forkDmgUpdate.ts";
 
-declare const __T3CODE_FORK_UPDATE_REPO__: string | undefined;
-declare const __T3CODE_FORK_RELEASE_TAG__: string | undefined;
-
 export type ForkUpdateFetch = (url: string) => Promise<Response>;
-
-export function readForkUpdateBuildConfig(): ForkUpdateBuildConfig | null {
-  return resolveForkUpdateBuildConfig(
-    typeof __T3CODE_FORK_UPDATE_REPO__ === "undefined" ? undefined : __T3CODE_FORK_UPDATE_REPO__,
-    typeof __T3CODE_FORK_RELEASE_TAG__ === "undefined" ? undefined : __T3CODE_FORK_RELEASE_TAG__,
-  );
-}
 
 async function electronForkFetch(url: string): Promise<Response> {
   if (!isAllowedForkUpdateUrl(url)) {

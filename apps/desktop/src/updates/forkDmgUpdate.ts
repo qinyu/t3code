@@ -1,5 +1,8 @@
 import { compareSemverVersions } from "@t3tools/shared/semver";
 
+declare const __T3CODE_FORK_UPDATE_REPO__: string | undefined;
+declare const __T3CODE_FORK_RELEASE_TAG__: string | undefined;
+
 const FORK_UPDATE_BUNDLE_NAME = "T3 Code (Beta).app";
 export const FORK_UPDATE_SHA256SUMS_NAME = "SHA256SUMS.txt";
 const FORK_UPDATE_HELPER_WAIT_SECONDS = 120;
@@ -63,6 +66,13 @@ export function resolveForkUpdateBuildConfig(
   return { owner, repo, repository, releaseTag };
 }
 
+export function readForkUpdateBuildConfig(): ForkUpdateBuildConfig | null {
+  return resolveForkUpdateBuildConfig(
+    typeof __T3CODE_FORK_UPDATE_REPO__ === "undefined" ? undefined : __T3CODE_FORK_UPDATE_REPO__,
+    typeof __T3CODE_FORK_RELEASE_TAG__ === "undefined" ? undefined : __T3CODE_FORK_RELEASE_TAG__,
+  );
+}
+
 export function isAllowedForkUpdateUrl(raw: string): boolean {
   let url: URL;
   try {
@@ -82,6 +92,15 @@ export function forkReleaseVersion(tagName: string): string {
     .trim()
     .replace(/^v/u, "")
     .replace(/-codeup$/u, "");
+}
+
+/** Comparison strips `v` and `-codeup`. Display restores the published tag. */
+export function forkUpdateDisplayVersion(version: string, releaseTag: string): string {
+  const trimmed = version.trim();
+  if (!trimmed.includes("-nightly.") && !trimmed.endsWith("-codeup")) {
+    return releaseTag.startsWith("v") ? releaseTag : `v${releaseTag}`;
+  }
+  return `v${forkReleaseVersion(trimmed)}-codeup`;
 }
 
 export function forkOfferIsNewerThanBuild(offerVersion: string, releaseTag: string): boolean {
