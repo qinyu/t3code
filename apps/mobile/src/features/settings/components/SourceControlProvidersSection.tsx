@@ -4,6 +4,7 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import {
   readHostCredentialSettings,
   sourceControlClients,
+  syncRegisteredSourceControlHosts,
   sourceControlHostSettingsFields,
   sourceControlProviderReady,
   sourceControlProviderSummary,
@@ -15,7 +16,7 @@ import type { EnvironmentId, SettingsSecretValue } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { useNavigation } from "@react-navigation/native";
 import { type M, msg, useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Platform, View } from "react-native";
 import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
 
@@ -284,8 +285,12 @@ export function SourceControlHostFieldsForm(props: {
   const gt = useGT();
   const { definition } = props;
   const { environmentId } = props.environment;
-  const saved: Readonly<Record<string, unknown>> =
-    props.environment.serverConfig.settings.sourceControlHosts[definition.kind] ?? {};
+  const hosts = props.environment.serverConfig.settings.sourceControlHosts;
+  const saved: Readonly<Record<string, unknown>> = hosts[definition.kind] ?? {};
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Registers Codeup Region hosts from Settings so client remote recognition matches the server.
+  useEffect(() => {
+    syncRegisteredSourceControlHosts({ sourceControlHosts: hosts });
+  }, [hosts]);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: `save ${definition.label} settings`,
   });
