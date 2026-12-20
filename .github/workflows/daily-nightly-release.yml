@@ -31,8 +31,8 @@ concurrency:
 
 env:
   UPSTREAM_REPO: pingdotgg/t3code
-  PATCH_BRANCHES: codeup-source-control-upstream feat/preview-reuse-same-url-tab feat/fork-dmg-updater
-  PATCH_COMMITS: 0654041d84 1a0afab2d1 49d1b66a6526b2a529ec0b25860fbd4c036d1635 5ffa2511c455efff6e44a9f79cc2d752133ba86b 901ac6f075f5c87773e59fcddec6497f24f0954b 34c1e04eca 14dbf7bbe6e9f7e01b74bb680aa5c3870315afdb c5f326c7dc5928ec7e2bfedaf383aa026bacfb5d 8a1bb4e1330df4917b9835c4d94492209627f1a9
+  PATCH_BRANCHES: cursor/group-codeup-b53f cursor/group-preview-b53f cursor/group-desktop-codeup-b53f
+  PATCH_COMMITS: 4a6897b378be9da48a2666a485b1559eba14c046 18411779f8185dddacd109ee38be607f999aca52 ffd9317152c7e60f0dd644988ba2a5b96d694003
 
 jobs:
   check:
@@ -104,6 +104,10 @@ jobs:
             git fetch --no-tags --depth=30 origin "refs/heads/${branch}:refs/remotes/origin/${branch}"
           done
           for sha in $PATCH_COMMITS; do
+            # GitHub rejects abbreviated SHAs. Depth 2 keeps the parent so cherry-pick can diff.
+            if [ "${#sha}" -eq 40 ]; then
+              git fetch --no-tags --depth=2 origin "$sha"
+            fi
             echo "Applying patch commit ${sha}..."
             if ! git cherry-pick -x "$sha"; then
               git cherry-pick --abort || true
@@ -117,19 +121,41 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
 
       - name: Build unsigned arm64 DMG
+        shell: bash
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
           GITHUB_REPOSITORY: ""
           T3CODE_DESKTOP_UPDATE_REPOSITORY: ""
           T3CODE_FORK_UPDATE_REPO: ${{ github.repository }}
           T3CODE_FORK_RELEASE_TAG: ${{ needs.check.outputs.fork_tag }}
-        run: vp run dist:desktop:dmg:arm64
+          UPSTREAM_TAG: ${{ needs.check.outputs.upstream_tag }}
+        run: |
+          desktop_version="${UPSTREAM_TAG#v}"
+          export T3CODE_DESKTOP_VERSION="${desktop_version%%-nightly.*}"
+          vp run dist:desktop:dmg:arm64
 
       - name: Upload macOS arm64 DMG artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          mkdir -p upload
+          dmgs=(release/*.dmg)
+          zips=(release/*.zip)
+          blockmaps=(release/*.blockmap)
+          if [ "${#dmgs[@]}" -eq 0 ] || [ "${#zips[@]}" -eq 0 ] || [ ! -f release/latest-mac.yml ]; then
+            echo "::error::macOS release is missing a DMG, zip, or latest-mac.yml"
+            ls -la release || true
+            exit 1
+          fi
+          cp "${dmgs[@]}" "${zips[@]}" release/latest-mac.yml upload/
+          if [ "${#blockmaps[@]}" -gt 0 ]; then cp "${blockmaps[@]}" upload/; fi
+          ls -l upload
+      - name: Upload macOS arm64 artifacts
         uses: actions/upload-artifact@v4
         with:
           name: t3code-mac-arm64
-          path: release/*.dmg
+          path: upload/*
           if-no-files-found: error
           retention-days: 7
 
@@ -161,6 +187,10 @@ jobs:
             git fetch --no-tags --depth=30 origin "refs/heads/${branch}:refs/remotes/origin/${branch}"
           done
           for sha in $PATCH_COMMITS; do
+            # GitHub rejects abbreviated SHAs. Depth 2 keeps the parent so cherry-pick can diff.
+            if [ "${#sha}" -eq 40 ]; then
+              git fetch --no-tags --depth=2 origin "$sha"
+            fi
             echo "Applying patch commit ${sha}..."
             if ! git cherry-pick -x "$sha"; then
               git cherry-pick --abort || true
@@ -181,13 +211,33 @@ jobs:
           T3CODE_DESKTOP_UPDATE_REPOSITORY: ""
           T3CODE_FORK_UPDATE_REPO: ${{ github.repository }}
           T3CODE_FORK_RELEASE_TAG: ${{ needs.check.outputs.fork_tag }}
-        run: vp run dist:desktop:win:x64
+          UPSTREAM_TAG: ${{ needs.check.outputs.upstream_tag }}
+        run: |
+          desktop_version="${UPSTREAM_TAG#v}"
+          export T3CODE_DESKTOP_VERSION="${desktop_version%%-nightly.*}"
+          vp run dist:desktop:win:x64
 
+      - name: Stage Windows x64 artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          mkdir -p upload
+          exes=(release/*x64*.exe)
+          blockmaps=(release/*.blockmap)
+          if [ "${#exes[@]}" -eq 0 ] || [ ! -f release/latest.yml ]; then
+            echo "::error::Windows release is missing an x64 exe or latest.yml"
+            ls -la release || true
+            exit 1
+          fi
+          cp "${exes[@]}" release/latest.yml upload/
+          if [ "${#blockmaps[@]}" -gt 0 ]; then cp "${blockmaps[@]}" upload/; fi
+          ls -l upload
       - name: Upload Windows x64 NSIS artifact
         uses: actions/upload-artifact@v4
         with:
           name: t3code-win-x64
-          path: release/*.exe
+          path: upload/*
           if-no-files-found: error
           retention-days: 7
 
@@ -225,7 +275,57 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          assets=(dist/*.dmg dist/*.exe)
+          if [ "$MAC_RESULT" = "success" ]; then
+            dmgs=(dist/*.dmg)
+            zips=(dist/*.zip)
+            if [ "${#dmgs[@]}" -eq 0 ] || [ "${#zips[@]}" -eq 0 ] || [ ! -f dist/latest-mac.yml ]; then
+              echo "::error::Successful macOS build is missing a DMG, zip, or latest-mac.yml"
+              exit 1
+            fi
+          fi
+          if [ "$WIN_RESULT" = "success" ]; then
+            exes=(dist/*x64*.exe)
+            if [ "${#exes[@]}" -eq 0 ] || [ ! -f dist/latest.yml ]; then
+              echo "::error::Successful Windows build is missing an x64 exe or latest.yml"
+              exit 1
+            fi
+          fi
+          if gh release view "$FORK_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            retained_names="$(
+              gh release view "$FORK_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'
+            )"
+            has_retained=false
+            while IFS= read -r name; do
+              case "$name" in
+                *.dmg|*.exe|*.zip|*.blockmap|*.yml)
+                  has_retained=true
+                  break
+                  ;;
+              esac
+            done <<< "$retained_names"
+            if [ "$has_retained" = true ]; then
+              retained="$(mktemp -d)"
+              gh release download "$FORK_TAG" --repo "$GITHUB_REPOSITORY" --dir "$retained" \
+                --pattern '*.dmg' --pattern '*.exe' --pattern '*.zip' --pattern '*.blockmap' --pattern '*.yml'
+              for f in "$retained"/*; do
+                base="$(basename "$f")"
+                case "$base" in
+                  builder-debug.yml|SHA256SUMS.txt) continue ;;
+                esac
+                if [ ! -f "dist/$base" ]; then
+                  cp "$f" "dist/$base"
+                fi
+              done
+              rm -rf "$retained"
+            fi
+          fi
+          assets=()
+          for f in dist/*.dmg dist/*.exe dist/*.zip dist/*.blockmap dist/*.yml; do
+            case "$(basename "$f")" in
+              builder-debug.yml) ;;
+              *) assets+=("$f") ;;
+            esac
+          done
           if [ "${#assets[@]}" -eq 0 ]; then
             echo "::error::No installer artifacts found in dist/"
             exit 1
