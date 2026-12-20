@@ -20,9 +20,18 @@ import {
   codeupRepositoryPath,
   DEFAULT_WEB_HOST,
   parseCodeupRemote,
+  registeredCodeupHosts,
 } from "../shared/codeupHosts.ts";
 import { parsePullRequestUrl } from "../shared/definition.ts";
-import { mapChangeRequestState, mapIsDraft } from "./codeupChangeRequestJson.ts";
+import {
+  CodeupPlatformUser,
+  CodeupRepository,
+  changeRequestSourceBranch,
+  changeRequestStatus,
+  mapChangeRequestState,
+  mapIsDraft,
+  repositoryNumericId,
+} from "./codeupChangeRequestJson.ts";
 import * as CodeupApi from "./CodeupApi.ts";
 import * as CodeupCredentials from "./CodeupCredentials.ts";
 
@@ -31,20 +40,13 @@ interface Target {
   readonly repository: string;
 }
 
-const Repository = Schema.Struct({
-  id: Schema.optional(Schema.Union([Schema.Number, Schema.String])),
-  pathWithNamespace: Schema.optional(Schema.String),
-  defaultBranch: Schema.optional(Schema.NullOr(Schema.String)),
-  httpUrlToRepo: Schema.optional(Schema.String),
-  sshUrlToRepo: Schema.optional(Schema.String),
-  webUrl: Schema.optional(Schema.String),
-});
-
 const ChangeRequestRow = Schema.Struct({
   localId: Schema.Number,
   title: Schema.String,
-  status: Schema.String,
-  sourceBranch: Schema.String,
+  status: Schema.optional(Schema.NullOr(Schema.String)),
+  state: Schema.optional(Schema.NullOr(Schema.String)),
+  sourceBranch: Schema.optional(Schema.NullOr(Schema.String)),
+  sourceRef: Schema.optional(Schema.NullOr(Schema.String)),
   targetBranch: Schema.String,
   workInProgress: Schema.optional(Schema.Boolean),
   webUrl: Schema.optional(Schema.String),
@@ -52,6 +54,7 @@ const ChangeRequestRow = Schema.Struct({
   updateTime: Schema.optional(Schema.OptionFromNullOr(Schema.DateTimeUtcFromString)),
   updatedAt: Schema.optional(Schema.OptionFromNullOr(Schema.DateTimeUtcFromString)),
   mergedRevision: Schema.optional(Schema.NullOr(Schema.String)),
+  sourceCommitId: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
 const ChangeRequestList = Schema.Union([
@@ -79,17 +82,19 @@ function toChangeRequest(
   row: typeof ChangeRequestRow.Type,
 ): ChangeRequest {
   const number = row.localId;
+  const status = changeRequestStatus(row);
+  const headSha = row.mergedRevision?.trim() || row.sourceCommitId?.trim() || "";
   return {
     provider: SourceControlProviderKind.make("codeup"),
     number,
     title: row.title,
     url: row.webUrl ?? row.detailUrl ?? `https://${host}/${repository}/change/${number}`,
     baseRefName: row.targetBranch,
-    headRefName: row.sourceBranch,
-    ...(row.mergedRevision ? { headSha: row.mergedRevision } : {}),
-    state: mapChangeRequestState(row.status),
+    headRefName: changeRequestSourceBranch(row),
+    ...(headSha === "" ? {} : { headSha }),
+    state: mapChangeRequestState(status),
     ...(mapIsDraft({
-      status: row.status,
+      status,
       ...(row.workInProgress === undefined ? {} : { workInProgress: row.workInProgress }),
     })
       ? { isDraft: true }
@@ -219,6 +224,20 @@ export const make = Effect.gen(function* () {
               error("listChangeRequests", input.cwd, cause.message, cause),
             ),
           );
+        const repositoryPath = yield* api
+          .repositoryPath({ host: target.host, repository: target.repository })
+          .pipe(
+            Effect.mapError((cause) =>
+              error("listChangeRequests", input.cwd, cause.detail, cause),
+            ),
+          );
+        const repository = yield* readJson(
+          "listChangeRequests",
+          input.cwd,
+          { host: target.host, path: repositoryPath },
+          CodeupRepository,
+        );
+        const projectId = repositoryNumericId(repository);
         const branch = SourceControlProvider.sourceBranch(input);
         const list = yield* readJson(
           "listChangeRequests",
@@ -230,18 +249,21 @@ export const make = Effect.gen(function* () {
               suffix: "/changeRequests",
             }),
             query: {
-              projectIds: target.repository,
+              ...(projectId === null ? {} : { projectIds: projectId }),
               state:
                 input.state === "open" ? "opened" : input.state === "all" ? undefined : input.state,
               perPage: input.limit ?? 20,
+              page: 1,
             },
           },
           ChangeRequestList,
         );
         return rowsOf(list)
-          .filter((row) => row.sourceBranch === branch)
+          .filter((row) => changeRequestSourceBranch(row) === branch)
           .filter((row) =>
-            input.state === "all" ? true : mapChangeRequestState(row.status) === input.state,
+            input.state === "all"
+              ? true
+              : mapChangeRequestState(changeRequestStatus(row)) === input.state,
           )
           .slice(0, input.limit ?? 20)
           .map((row) => toChangeRequest(target.host, target.repository, row));
@@ -277,16 +299,17 @@ export const make = Effect.gen(function* () {
           "createChangeRequest",
           input.cwd,
           { host: target.host, path: repositoryPath },
-          Repository,
+          CodeupRepository,
         );
-        if (repository.id === undefined) {
+        const projectId = repositoryNumericId(repository);
+        if (projectId === null) {
           return yield* error(
             "createChangeRequest",
             input.cwd,
             "Codeup did not return a repository id.",
           );
         }
-        const numericId = typeof repository.id === "number" ? repository.id : Number(repository.id);
+        const numericId = Number(projectId);
         const createPath = yield* api
           .repositoryPath({
             host: target.host,
@@ -332,7 +355,7 @@ export const make = Effect.gen(function* () {
           "getRepositoryCloneUrls",
           input.cwd,
           { host: target.host, path },
-          Repository,
+          CodeupRepository,
         );
         return {
           nameWithOwner: target.repository,
@@ -355,16 +378,23 @@ export const make = Effect.gen(function* () {
       }
       const segments = path.split("/");
       const name = segments.at(-1)!;
+      const registered = registeredCodeupHosts();
+      // Prefer a registered connection (Region or central) over hard-coding the public host.
+      const publishHost =
+        registered.find((entry) => entry.webHost === DEFAULT_WEB_HOST)?.webHost ??
+        registered[0]?.webHost ??
+        DEFAULT_WEB_HOST;
       const credential = yield* credentials
-        .get(DEFAULT_WEB_HOST)
+        .get(publishHost)
         .pipe(
           Effect.mapError((cause) => error("createRepository", input.cwd, cause.message, cause)),
         );
+      const webHost = credential.webHost || publishHost;
       const created = yield* readJson(
         "createRepository",
         input.cwd,
         {
-          host: DEFAULT_WEB_HOST,
+          host: webHost,
           method: "POST",
           path: codeupApiPath({
             organizationId: credential.organizationId,
@@ -373,16 +403,17 @@ export const make = Effect.gen(function* () {
           body: {
             name,
             path: name,
+            // Codeup has no anonymous public repos; map UI "public" onto org-visible internal.
             visibility: input.visibility === "public" ? "internal" : "private",
             namespacePath: segments.slice(0, -1).join("/"),
           },
         },
-        Repository,
+        CodeupRepository,
       );
       return {
         nameWithOwner: created.pathWithNamespace ?? path,
-        url: created.httpUrlToRepo ?? `https://${DEFAULT_WEB_HOST}/${path}.git`,
-        sshUrl: created.sshUrlToRepo ?? `git@${DEFAULT_WEB_HOST}:${path}.git`,
+        url: created.httpUrlToRepo ?? `https://${webHost}/${path}.git`,
+        sshUrl: created.sshUrlToRepo ?? `git@${webHost}:${path}.git`,
       } satisfies SourceControlRepositoryCloneUrls;
     }),
     getDefaultBranch: Effect.fn("CodeupSourceControlProvider.getDefaultBranch")(function* (input) {
@@ -396,7 +427,7 @@ export const make = Effect.gen(function* () {
         "getDefaultBranch",
         input.cwd,
         { host: target.host, path },
-        Repository,
+        CodeupRepository,
       );
       return repository.defaultBranch?.trim() || "master";
     }),
@@ -475,8 +506,11 @@ export const make = Effect.gen(function* () {
   });
 });
 
+const decodePlatformUserJson = Schema.decodeEffect(Schema.fromJsonString(CodeupPlatformUser));
+
 export const makeDiscovery = Effect.gen(function* () {
   const credentials = yield* CodeupCredentials.CodeupCredentials;
+  const api = yield* CodeupApi.CodeupApi;
 
   return {
     type: "api",
@@ -485,12 +519,42 @@ export const makeDiscovery = Effect.gen(function* () {
     installHint:
       "Add a Yunxiao personal access token in Settings → Source control, or set ALIBABA_CLOUD_YUNXIAO_ACCESS_TOKEN.",
     probeAuth: credentials.get(DEFAULT_WEB_HOST).pipe(
-      Effect.map((credential): SourceControlProviderAuth =>
-        providerAuth({
-          status: "authenticated",
-          host: credential.webHost,
-          account: credential.organizationId ?? "codeup",
-        }),
+      Effect.flatMap((credential) =>
+        api
+          .request({
+            host: credential.webHost,
+            operation: "probeAuth",
+            path: "/oapi/v1/platform/user",
+          })
+          .pipe(
+            Effect.flatMap((raw) =>
+              decodePlatformUserJson(raw).pipe(
+                Effect.orElseSucceed((): typeof CodeupPlatformUser.Type => ({})),
+              ),
+            ),
+            Effect.map(
+              (user): SourceControlProviderAuth =>
+                providerAuth({
+                  status: "authenticated",
+                  host: credential.webHost,
+                  account:
+                    user.username?.trim() ||
+                    user.name?.trim() ||
+                    credential.organizationId ||
+                    "codeup",
+                }),
+            ),
+            Effect.catchTags({
+              CodeupApiError: (error) =>
+                Effect.succeed(
+                  providerAuth({
+                    status: "unauthenticated",
+                    host: credential.webHost,
+                    detail: error.detail,
+                  }),
+                ),
+            }),
+          ),
       ),
       Effect.orElseSucceed((): SourceControlProviderAuth =>
         providerAuth({

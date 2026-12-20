@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { parseDiffFileRevisions } from "@t3tools/source-control-core/server/diffFileRevisions";
 import {
   PullRequestProviderError,
   type ProviderChangeRequest,
@@ -26,10 +27,20 @@ import {
   CodeupCiCheckList,
   CodeupCommentList,
   CodeupCompare,
+  CodeupPatchSet,
   CodeupPatchSetList,
+  CodeupPlatformUser,
+  CodeupRepository,
+  changeRequestHeadSha,
+  changeRequestSourceBranch,
+  changeRequestStatus,
+  ciChecksOf,
   commentsOf,
+  compareDiffStat,
   comparePatch,
   latestSourcePatchSet,
+  latestTargetPatchSet,
+  listPageNumber,
   mapActor,
   mapChangeRequestState,
   mapChecksState,
@@ -44,6 +55,10 @@ import {
   mapReviewVerdict,
   patchSetBizId,
   patchSetsOf,
+  platformUserLogin,
+  repositoryAllowsWrite,
+  repositoryNumericId,
+  supportMergeFastForwardOnly,
 } from "./codeupChangeRequestJson.ts";
 
 const CAPABILITIES: PullRequestCapabilities = {
@@ -73,9 +88,12 @@ const UNAVAILABLE_REQUIREMENT = {
     "Codeup rejected the configured credentials. Check the token in Settings → Source control.",
 };
 
-export function codeupViewerPermissions(): PullRequestViewerPermissions {
+export function codeupViewerPermissions(input?: {
+  readonly canWrite?: boolean | undefined;
+}): PullRequestViewerPermissions {
+  const canWrite = input?.canWrite !== false;
   return {
-    actions: [...CAPABILITIES.actions],
+    actions: CAPABILITIES.actions.filter((action) => action !== "merge" || canWrite),
     comment: true,
     resolve: false,
     verdicts: CAPABILITIES.review.verdicts,
@@ -89,6 +107,8 @@ export function codeupProviderFailure(error: CodeupApi.CodeupApiError): PullRequ
   };
 }
 
+const decodePlatformUserJson = Schema.decodeEffect(Schema.fromJsonString(CodeupPlatformUser));
+
 type PullRef = ProviderRepositoryRef & { readonly number: number };
 
 function toChangeRequest(
@@ -97,6 +117,7 @@ function toChangeRequest(
   row: typeof CodeupChangeRequestDetail.Type,
 ): ProviderChangeRequest {
   const number = row.localId;
+  const status = changeRequestStatus(row);
   const url = row.webUrl ?? row.detailUrl ?? `https://${host}/${repository}/change/${number}`;
   const createdAt = row.createTime ?? row.createdAt ?? "1970-01-01T00:00:00.000Z";
   const updatedAt = row.updateTime ?? row.updatedAt ?? createdAt;
@@ -105,18 +126,19 @@ function toChangeRequest(
     title: row.title,
     url,
     author: mapActor(row.author),
-    headBranch: row.sourceBranch,
+    headBranch: changeRequestSourceBranch(row),
     baseBranch: row.targetBranch,
-    state: mapChangeRequestState(row.status),
+    state: mapChangeRequestState(status),
     isDraft: mapIsDraft({
-      status: row.status,
+      status,
       ...(row.workInProgress === undefined ? {} : { workInProgress: row.workInProgress }),
     }),
     mergeability: mapMergeability({
-      status: row.status,
+      status,
       ...(row.conflictCheckStatus === undefined
         ? {}
         : { conflictCheckStatus: row.conflictCheckStatus }),
+      ...(row.hasConflict === undefined ? {} : { hasConflict: row.hasConflict }),
       ...(row.allRequirementsPass === undefined
         ? {}
         : { allRequirementsPass: row.allRequirementsPass }),
@@ -183,25 +205,43 @@ export const make = Effect.gen(function* () {
       cause: error,
     });
 
+  const decodeJson = <A, I>(operation: string, raw: string, schema: Schema.Codec<A, I>) =>
+    Schema.decodeEffect(Schema.fromJsonString(schema))(raw).pipe(
+      Effect.mapError(
+        (cause) =>
+          new PullRequestProviderError({
+            provider: SourceControlProviderKind.make("codeup"),
+            operation,
+            reason: "failed",
+            detail: "Codeup returned an unreadable response.",
+            cause,
+          }),
+      ),
+    );
+
   const readJson = <A, I>(
     operation: string,
     request: Omit<CodeupApi.CodeupApiRequest, "operation">,
     schema: Schema.Codec<A, I>,
   ) =>
-    api.request({ ...request, operation }).pipe(
+    api
+      .request({ ...request, operation })
+      .pipe(Effect.mapError(fail(operation)), Effect.flatMap((raw) => decodeJson(operation, raw, schema)));
+
+  const readPagedJson = <A, I>(
+    operation: string,
+    request: Omit<CodeupApi.CodeupApiRequest, "operation">,
+    schema: Schema.Codec<A, I>,
+  ) =>
+    api.requestPaged({ ...request, operation }).pipe(
       Effect.mapError(fail(operation)),
-      Effect.flatMap((raw) =>
-        Schema.decodeEffect(Schema.fromJsonString(schema))(raw).pipe(
-          Effect.mapError(
-            (cause) =>
-              new PullRequestProviderError({
-                provider: SourceControlProviderKind.make("codeup"),
-                operation,
-                reason: "failed",
-                detail: "Codeup returned an unreadable response.",
-                cause,
-              }),
-          ),
+      Effect.flatMap((paged) =>
+        decodeJson(operation, paged.body, schema).pipe(
+          Effect.map((value) => ({
+            value,
+            nextPage: paged.nextPage,
+            page: paged.page,
+          })),
         ),
       ),
     );
@@ -242,33 +282,94 @@ export const make = Effect.gen(function* () {
       Effect.map(patchSetsOf),
     );
 
-  const getCompare = (input: PullRef, detail: typeof CodeupChangeRequestDetail.Type) =>
+  const resolveRepository = (input: { readonly host: string; readonly repository: string }) =>
     api
-      .repositoryPath({
-        host: input.host,
-        repository: input.repository,
-        suffix: "/compares",
-      })
+      .repositoryPath({ host: input.host, repository: input.repository })
       .pipe(
-        Effect.mapError(fail("getDiff")),
+        Effect.mapError(fail("resolveRepository")),
         Effect.flatMap((path) =>
-          readJson(
-            "getDiff",
-            {
-              host: input.host,
-              path,
-              // Codeup's from/to follow git CLI order, opposite the merge-request UI.
-              query: {
-                from: detail.targetBranch,
-                to: detail.sourceBranch,
-                sourceType: "branch",
-                targetType: "branch",
-              },
-            },
-            CodeupCompare,
-          ),
+          readJson("resolveRepository", { host: input.host, path }, CodeupRepository),
         ),
       );
+
+  const getCompare = (
+    input: PullRef,
+    detail: typeof CodeupChangeRequestDetail.Type,
+    options?: {
+      readonly commit?: string | undefined;
+      readonly patchSets?: ReadonlyArray<typeof CodeupPatchSet.Type>;
+    },
+  ) =>
+    (options?.patchSets === undefined
+      ? listPatchSets(input)
+      : Effect.succeed(options.patchSets)
+    ).pipe(
+      Effect.flatMap((patchSets) => {
+        const sourceCommit =
+          options?.commit?.trim() ||
+          latestSourcePatchSet(patchSets)?.commitId?.trim() ||
+          detail.sourceCommitId?.trim() ||
+          undefined;
+        const targetCommit = latestTargetPatchSet(patchSets)?.commitId?.trim();
+        const useCommits = Boolean(sourceCommit && targetCommit);
+        return api
+          .repositoryPath({
+            host: input.host,
+            repository: input.repository,
+            suffix: "/compares",
+          })
+          .pipe(
+            Effect.mapError(fail("getDiff")),
+            Effect.flatMap((path) =>
+              readJson(
+                "getDiff",
+                {
+                  host: input.host,
+                  path,
+                  // Codeup's from/to follow git CLI order, opposite the merge-request UI.
+                  // Branch-only compares often return empty diffs; prefer patch-set commits.
+                  query: useCommits
+                    ? {
+                        from: targetCommit,
+                        to: sourceCommit,
+                        sourceType: "commit",
+                        targetType: "commit",
+                      }
+                    : {
+                        from: detail.targetBranch,
+                        to: changeRequestSourceBranch(detail),
+                        sourceType: "branch",
+                        targetType: "branch",
+                      },
+                },
+                CodeupCompare,
+              ),
+            ),
+          );
+      }),
+    );
+
+  const fileRevisionsFromCompare = (
+    compare: typeof CodeupCompare.Type,
+    headSha: string | undefined,
+    paths: ReadonlyArray<string>,
+  ) => {
+    const revisions = new Map(parseDiffFileRevisions(comparePatch(compare)));
+    const fallback = headSha?.trim() || "";
+    for (const file of compare.diffs ?? []) {
+      if (file.deletedFile === true) {
+        const path = file.oldPath?.trim();
+        if (path) revisions.set(path, "");
+        continue;
+      }
+      const path = file.newPath?.trim() || file.oldPath?.trim();
+      if (path && !revisions.has(path)) revisions.set(path, fallback);
+    }
+    for (const path of paths) {
+      if (!revisions.has(path)) revisions.set(path, "");
+    }
+    return { revisions, complete: true as const };
+  };
 
   const listChecks = (input: PullRef) =>
     listPatchSets(input).pipe(
@@ -284,10 +385,7 @@ export const make = Effect.gen(function* () {
               CodeupCiCheckList,
             ),
           ),
-          Effect.map((list) => [
-            ...(list.checkList ?? []).map(mapCiCheck),
-            ...(list.commitStatuses ?? []).map(mapCiCheck),
-          ]),
+          Effect.map((list) => ciChecksOf(list).map(mapCiCheck)),
         );
       }),
     );
@@ -299,105 +397,185 @@ export const make = Effect.gen(function* () {
     servesHost: (host) => isCodeupHost(host),
     readsPublicHostWithoutCheckout: true,
 
-    getViewer: (input) =>
-      credentials.get(input.host ?? DEFAULT_WEB_HOST).pipe(
-        Effect.map((credential) => credential.organizationId ?? "codeup"),
+    getViewer: Effect.fn("CodeupPullRequestProvider.getViewer")(function* (input) {
+      const host = input.host ?? DEFAULT_WEB_HOST;
+      const raw = yield* api
+        .request({ host, operation: "getViewer", path: "/oapi/v1/platform/user" })
+        .pipe(Effect.mapError(fail("getViewer")));
+      const user = yield* decodePlatformUserJson(raw).pipe(
         Effect.mapError(
           (cause) =>
             new PullRequestProviderError({
               provider: SourceControlProviderKind.make("codeup"),
               operation: "getViewer",
-              reason: "unauthenticated",
-              detail: cause.message,
+              reason: "failed",
+              detail: "Codeup returned an unreadable user profile.",
               cause,
             }),
         ),
-      ),
+      );
+      const login = platformUserLogin(user);
+      if (login === null) {
+        return yield* new PullRequestProviderError({
+          provider: SourceControlProviderKind.make("codeup"),
+          operation: "getViewer",
+          reason: "failed",
+          detail: "Codeup did not return a username for the authenticated user.",
+        });
+      }
+      return login;
+    }),
 
-    listChangeRequests: (input) =>
-      credentials.get(input.host).pipe(
-        Effect.mapError(
-          (cause) =>
-            new PullRequestProviderError({
-              provider: SourceControlProviderKind.make("codeup"),
-              operation: "listChangeRequests",
-              reason: "unauthenticated",
-              detail: cause.message,
-              cause,
-            }),
-        ),
-        Effect.flatMap((credential) =>
-          readJson(
-            "listChangeRequests",
-            {
-              host: input.host,
-              path: codeupApiPath({
-                organizationId: credential.organizationId,
-                suffix: "/changeRequests",
+    listChangeRequests: Effect.fn("CodeupPullRequestProvider.listChangeRequests")(function* (
+      input,
+    ) {
+        const credential = yield* credentials.get(input.host).pipe(
+          Effect.mapError(
+            (cause) =>
+              new PullRequestProviderError({
+                provider: SourceControlProviderKind.make("codeup"),
+                operation: "listChangeRequests",
+                reason: "unauthenticated",
+                detail: cause.message,
+                cause,
               }),
-              query: {
-                projectIds: input.repository,
-                state:
-                  input.state === "open"
-                    ? "opened"
-                    : input.state === "all"
-                      ? undefined
-                      : input.state,
-                search: input.query,
-                perPage: input.limit,
-              },
-            },
-            Schema.Union([
-              Schema.Array(CodeupChangeRequestDetail),
-              Schema.Struct({ items: Schema.Array(CodeupChangeRequestDetail) }),
-              Schema.Struct({ result: Schema.Array(CodeupChangeRequestDetail) }),
-            ]),
           ),
-        ),
-        Effect.map((list) => {
-          const rows = changeRequestRows(list);
-          return {
-            items: rows.map((row) => toChangeRequest(input.host, input.repository, row)),
-            truncated: rows.length >= input.limit,
-            continues: false,
+        );
+        const repository = yield* resolveRepository(input);
+        const projectId = repositoryNumericId(repository);
+        const page = listPageNumber(input.cursor?.resumeAfter);
+        const list = yield* readPagedJson(
+          "listChangeRequests",
+          {
+            host: input.host,
+            path: codeupApiPath({
+              organizationId: credential.organizationId,
+              suffix: "/changeRequests",
+            }),
+            query: {
+              ...(projectId === null ? {} : { projectIds: projectId }),
+              state:
+                input.state === "open"
+                  ? "opened"
+                  : input.state === "all"
+                    ? undefined
+                    : input.state,
+              search: input.query,
+              page,
+              perPage: input.limit,
+            },
+          },
+          Schema.Union([
+            Schema.Array(CodeupChangeRequestDetail),
+            Schema.Struct({ items: Schema.Array(CodeupChangeRequestDetail) }),
+            Schema.Struct({ result: Schema.Array(CodeupChangeRequestDetail) }),
+          ]),
+        );
+        const rows = changeRequestRows(list.value).filter((row) => {
+          if (projectId === null || row.projectId === undefined) return true;
+          return String(row.projectId) === projectId;
+        });
+        const headerDriven = list.page !== null || list.nextPage !== null;
+        const continues = headerDriven ? list.nextPage !== null : rows.length >= input.limit;
+        return {
+          items: rows.map((row) => toChangeRequest(input.host, input.repository, row)),
+          truncated: continues,
+          continues,
+          ...(continues
+            ? { resumeAfter: String(list.nextPage ?? page + 1) }
+            : {}),
+        };
+      }),
+
+    listChangeRequestStats: (input) =>
+      Effect.forEach(
+        input.changeRequests,
+        (changeRequest) => {
+          const ref = {
+            cwd: input.cwd,
+            host: input.host,
+            repository: changeRequest.repository,
+            number: changeRequest.number,
           };
-        }),
+          return listPatchSets(ref).pipe(
+            Effect.flatMap((patchSets) =>
+              getCompare(
+                ref,
+                {
+                  localId: changeRequest.number,
+                  title: "",
+                  targetBranch: "HEAD",
+                },
+                { patchSets },
+              ),
+            ),
+            Effect.map((compare) => {
+              const stats = compareDiffStat(compare);
+              return {
+                repository: changeRequest.repository,
+                number: changeRequest.number,
+                additions: stats.additions,
+                deletions: stats.deletions,
+              };
+            }),
+            Effect.map((stat) => ({ ok: true as const, stat })),
+            Effect.catch(() => Effect.succeed({ ok: false as const })),
+          );
+        },
+        { concurrency: 3 },
+      ).pipe(
+        Effect.map((rows) => rows.flatMap((row) => (row.ok ? [row.stat] : []))),
       ),
 
     getChangeRequestChecks: (input) =>
       Effect.all([getDetail(input), listChecks(input)], { concurrency: 2 }).pipe(
         Effect.map(([detail, checks]) => ({
-          state: mapChangeRequestState(detail.status),
+          state: mapChangeRequestState(changeRequestStatus(detail)),
           checks,
         })),
       ),
 
     getChangeRequest: (input) =>
-      Effect.all([getDetail(input), listChecks(input)], { concurrency: 2 }).pipe(
-        Effect.map(([detail, checks]): ProviderChangeRequestDetail => {
-          const change = toChangeRequest(input.host, input.repository, detail);
-          return {
-            ...change,
-            body: detail.description ?? "",
-            changedFiles: 0,
-            ...(detail.mergedRevision ? { headSha: detail.mergedRevision } : {}),
-            mergedAt: change.state === "merged" ? change.updatedAt : null,
-            closedAt: change.state === "closed" ? change.updatedAt : null,
-            reviewers: (detail.reviewers ?? []).flatMap((reviewer) => {
-              const actor = mapActor(reviewer);
-              return actor ? [actor] : [];
+      Effect.all(
+        [getDetail(input), listChecks(input), resolveRepository(input), listPatchSets(input)],
+        { concurrency: 4 },
+      ).pipe(
+        Effect.flatMap(([detail, checks, repository, patchSets]) =>
+          getCompare(input, detail, { patchSets }).pipe(
+            Effect.map((compare): ProviderChangeRequestDetail => {
+              const change = toChangeRequest(input.host, input.repository, detail);
+              const ffOnly = supportMergeFastForwardOnly(detail) === true;
+              const stats = compareDiffStat(compare);
+              const headSha = changeRequestHeadSha(
+                detail,
+                latestSourcePatchSet(patchSets)?.commitId,
+              );
+              return {
+                ...change,
+                ...stats,
+                body: detail.description ?? "",
+                ...(headSha === undefined ? {} : { headSha }),
+                mergedAt: change.state === "merged" ? change.updatedAt : null,
+                closedAt: change.state === "closed" ? change.updatedAt : null,
+                reviewers: (detail.reviewers ?? []).flatMap((reviewer) => {
+                  const actor = mapActor(reviewer);
+                  return actor ? [actor] : [];
+                }),
+                checks,
+                checksState: mapChecksState(checks),
+                mergeCapabilities: {
+                  merge: true,
+                  squash: !ffOnly,
+                  rebase: !ffOnly,
+                },
+                viewerPermissions: codeupViewerPermissions({
+                  canWrite: repositoryAllowsWrite(repository.accessLevel),
+                }),
+                ...(detail.behind === undefined ? {} : { behindBy: detail.behind }),
+              };
             }),
-            checks,
-            checksState: mapChecksState(checks),
-            mergeCapabilities: {
-              merge: true,
-              squash: detail.supportMergeFastForwardOnly !== true,
-              rebase: detail.supportMergeFastForwardOnly !== true,
-            },
-            viewerPermissions: codeupViewerPermissions(),
-            ...(detail.behind === undefined ? {} : { behindBy: detail.behind }),
-          };
-        }),
+          ),
+        ),
       ),
 
     getChangeRequestActivity: (input) =>
@@ -422,16 +600,42 @@ export const make = Effect.gen(function* () {
         ),
       ),
 
-    getViewerPermissions: () => Effect.succeed(codeupViewerPermissions()),
+    getViewerPermissions: (input) =>
+      resolveRepository(input).pipe(
+        Effect.map((repository) =>
+          codeupViewerPermissions({ canWrite: repositoryAllowsWrite(repository.accessLevel) }),
+        ),
+      ),
 
     getDiff: (input) =>
       getDetail(input).pipe(
-        Effect.flatMap((detail) => getCompare(input, detail)),
+        Effect.flatMap((detail) =>
+          getCompare(
+            input,
+            detail,
+            input.commit === undefined ? undefined : { commit: input.commit },
+          ),
+        ),
         Effect.map((compare) => ({
           patch: comparePatch(compare),
           truncated: false,
           nextCursor: null,
         })),
+      ),
+
+    getFileRevisions: (input) =>
+      Effect.all([getDetail(input), listPatchSets(input)], { concurrency: 2 }).pipe(
+        Effect.flatMap(([detail, patchSets]) =>
+          getCompare(input, detail, { patchSets }).pipe(
+            Effect.map((compare) =>
+              fileRevisionsFromCompare(
+                compare,
+                changeRequestHeadSha(detail, latestSourcePatchSet(patchSets)?.commitId),
+                input.paths,
+              ),
+            ),
+          ),
+        ),
       ),
 
     runAction: (input) => {
@@ -465,7 +669,10 @@ export const make = Effect.gen(function* () {
             ...(input.action === "merge"
               ? {
                   body: {
-                    mergeType: mapMergeType(input.mergeMethod, detail?.supportMergeFastForwardOnly),
+                    mergeType: mapMergeType(
+                      input.mergeMethod,
+                      detail ? supportMergeFastForwardOnly(detail) : undefined,
+                    ),
                   },
                 }
               : {}),

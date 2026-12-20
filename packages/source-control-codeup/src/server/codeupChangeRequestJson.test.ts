@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  changeRequestHeadSha,
+  changeRequestSourceBranch,
+  changeRequestStatus,
+  ciChecksOf,
+  compareDiffStat,
   comparePatch,
   latestSourcePatchSet,
+  latestTargetPatchSet,
+  listPageNumber,
   mapChangeRequestState,
   mapChecksState,
   mapCiCheck,
@@ -12,6 +19,10 @@ import {
   mapReviewDecision,
   mapReviewThreads,
   mapReviewVerdict,
+  platformUserLogin,
+  repositoryAllowsWrite,
+  repositoryNumericId,
+  supportMergeFastForwardOnly,
 } from "./codeupChangeRequestJson.ts";
 
 describe("codeupChangeRequestJson", () => {
@@ -23,6 +34,20 @@ describe("codeupChangeRequestJson", () => {
     expect(mapChangeRequestState("MERGED")).toBe("merged");
   });
 
+  it("normalizes list state vs detail status and nullable source branches", () => {
+    expect(changeRequestStatus({ state: "UNDER_REVIEW" })).toBe("UNDER_REVIEW");
+    expect(changeRequestStatus({ status: "MERGED", state: "opened" })).toBe("MERGED");
+    expect(changeRequestSourceBranch({ sourceBranch: "feature" })).toBe("feature");
+    expect(changeRequestSourceBranch({ sourceBranch: null, sourceRef: "refs/heads/feature" })).toBe(
+      "feature",
+    );
+    expect(changeRequestSourceBranch({ sourceBranch: null, sourceRef: "refs/changes/7/head" })).toBe(
+      "refs/changes/7/head",
+    );
+    expect(supportMergeFastForwardOnly({ supportMergeFFOnly: true })).toBe(true);
+    expect(supportMergeFastForwardOnly({ supportMergeFastForwardOnly: false })).toBe(false);
+  });
+
   it("treats UNDER_DEV and workInProgress as draft", () => {
     expect(mapIsDraft({ status: "UNDER_DEV" })).toBe(true);
     expect(mapIsDraft({ status: "UNDER_REVIEW", workInProgress: true })).toBe(true);
@@ -31,6 +56,7 @@ describe("codeupChangeRequestJson", () => {
 
   it("maps conflict and requirement fields onto mergeability", () => {
     expect(mapMergeability({ conflictCheckStatus: "HAS_CONFLICT" })).toBe("conflicting");
+    expect(mapMergeability({ hasConflict: true })).toBe("conflicting");
     expect(mapMergeability({ status: "TO_BE_MERGED", allRequirementsPass: true })).toBe(
       "mergeable",
     );
@@ -56,6 +82,12 @@ describe("codeupChangeRequestJson", () => {
     expect(running.status).toBe("pending");
     expect(mapChecksState([pass, running])).toBe("pending");
     expect(mapChecksState([pass, mapCiCheck({ taskName: "x", state: "FAIL" })])).toBe("failing");
+    expect(
+      ciChecksOf({
+        check_list: [{ taskName: "build", state: "PASS" }],
+        commit_statuses: [{ context: "lint", state: "success" }],
+      }),
+    ).toHaveLength(2);
   });
 
   it("maps merge methods, preferring ff-only when the repository requires it", () => {
@@ -72,13 +104,13 @@ describe("codeupChangeRequestJson", () => {
   });
 
   it("picks the newest MERGE_SOURCE patch set and joins compare diffs", () => {
-    expect(
-      latestSourcePatchSet([
-        { patchSetBizId: "old", relatedMergeItemType: "MERGE_SOURCE", versionNo: 1 },
-        { patchSetBizId: "new", relatedMergeItemType: "MERGE_SOURCE", versionNo: 3 },
-        { patchSetBizId: "target", relatedMergeItemType: "MERGE_TARGET", versionNo: 9 },
-      ])?.patchSetBizId,
-    ).toBe("new");
+    const patchSets = [
+      { patchSetBizId: "old", relatedMergeItemType: "MERGE_SOURCE", versionNo: 1 },
+      { patchSetBizId: "new", relatedMergeItemType: "MERGE_SOURCE", versionNo: 3 },
+      { patchSetBizId: "target", relatedMergeItemType: "MERGE_TARGET", versionNo: 9 },
+    ];
+    expect(latestSourcePatchSet(patchSets)?.patchSetBizId).toBe("new");
+    expect(latestTargetPatchSet(patchSets)?.patchSetBizId).toBe("target");
     expect(
       comparePatch({
         diffs: [
@@ -87,6 +119,30 @@ describe("codeupChangeRequestJson", () => {
         ],
       }),
     ).toContain("diff --git a/a.ts b/a.ts");
+    expect(
+      compareDiffStat({
+        diffs: [
+          {
+            diff: "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1,2 @@\n-old\n+new\n+more\n",
+          },
+          { oldPath: "b.ts", newPath: "b.ts", deletedFile: true, diff: "" },
+        ],
+      }),
+    ).toEqual({ additions: 2, deletions: 1, changedFiles: 2 });
+  });
+
+  it("reads viewer login, write access, and list page numbers", () => {
+    expect(platformUserLogin({ name: "qinyu" })).toBe("qinyu");
+    expect(platformUserLogin({ username: "alice", name: "Alice" })).toBe("alice");
+    expect(repositoryAllowsWrite("40")).toBe(true);
+    expect(repositoryAllowsWrite(20)).toBe(false);
+    expect(repositoryNumericId({ id: 6655974 })).toBe("6655974");
+    expect(listPageNumber(undefined)).toBe(1);
+    expect(listPageNumber("3")).toBe(3);
+    expect(changeRequestHeadSha({ sourceCommitId: "abc" })).toBe("abc");
+    expect(changeRequestHeadSha({ mergedRevision: "merged", sourceCommitId: "abc" })).toBe(
+      "merged",
+    );
   });
 
   it("groups inline comments into review threads", () => {

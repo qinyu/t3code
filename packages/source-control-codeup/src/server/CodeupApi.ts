@@ -46,10 +46,20 @@ export interface CodeupApiRequest {
   readonly body?: unknown;
 }
 
+export interface CodeupApiPagedResult {
+  readonly body: string;
+  /** Present when Codeup sends `x-next-page`; `null` means this was the last page. */
+  readonly nextPage: number | null;
+  readonly page: number | null;
+}
+
 export class CodeupApi extends Context.Service<
   CodeupApi,
   {
     readonly request: (input: CodeupApiRequest) => Effect.Effect<string, CodeupApiError>;
+    readonly requestPaged: (
+      input: CodeupApiRequest,
+    ) => Effect.Effect<CodeupApiPagedResult, CodeupApiError>;
     readonly repositoryPath: (input: {
       readonly host: string;
       readonly repository: string;
@@ -105,12 +115,20 @@ function withQuery(
   return encoded === "" ? path : `${path}?${encoded}`;
 }
 
+function headerPage(value: string | undefined): number | null {
+  if (value === undefined) return null;
+  const trimmed = value.trim();
+  if (trimmed === "" || trimmed === "0") return null;
+  const page = Number(trimmed);
+  return Number.isInteger(page) && page > 0 ? page : null;
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const credentials = yield* CodeupCredentials.CodeupCredentials;
 
-  const request = Effect.fn("CodeupApi.request")(function* (input: CodeupApiRequest) {
+  const execute = Effect.fn("CodeupApi.execute")(function* (input: CodeupApiRequest) {
     const fail = (
       fields: Pick<CodeupApiError, "status" | "reason" | "detail"> & { cause?: unknown },
     ) =>
@@ -167,7 +185,13 @@ export const make = Effect.gen(function* () {
       .pipe(
         Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
         Effect.provideService(FetchHttpClient.RequestInit, NO_REDIRECT),
-        Effect.flatMap((res) => Effect.map(res.text, (text) => ({ status: res.status, text }))),
+        Effect.flatMap((res) =>
+          Effect.map(res.text, (text) => ({
+            status: res.status,
+            text,
+            headers: res.headers,
+          })),
+        ),
         Effect.timeout(TIMEOUT),
         Effect.mapError((cause) =>
           fail({ status: null, reason: "failed", detail: "Could not reach Codeup.", cause }),
@@ -175,7 +199,13 @@ export const make = Effect.gen(function* () {
       );
 
     yield* Effect.annotateCurrentSpan({ "http.response.status_code": response.status });
-    if (response.status >= 200 && response.status < 300) return response.text;
+    if (response.status >= 200 && response.status < 300) {
+      return {
+        body: response.text,
+        nextPage: headerPage(response.headers["x-next-page"]),
+        page: headerPage(response.headers["x-page"]),
+      } satisfies CodeupApiPagedResult;
+    }
 
     const problem = Option.getOrUndefined(decodeProblem(response.text));
     return yield* fail({
@@ -187,8 +217,17 @@ export const make = Effect.gen(function* () {
     });
   });
 
+  const request = Effect.fn("CodeupApi.request")(function* (input: CodeupApiRequest) {
+    return (yield* execute(input)).body;
+  });
+
+  const requestPaged = Effect.fn("CodeupApi.requestPaged")(function* (input: CodeupApiRequest) {
+    return yield* execute(input);
+  });
+
   return CodeupApi.of({
     request,
+    requestPaged,
     repositoryPath: Effect.fn("CodeupApi.repositoryPath")(function* (input: {
       readonly host: string;
       readonly repository: string;

@@ -16,6 +16,7 @@ import { clearRegisteredCodeupHosts } from "../shared/codeupHosts.ts";
 import * as CodeupApi from "./CodeupApi.ts";
 import * as CodeupCredentials from "./CodeupCredentials.ts";
 import * as CodeupPullRequestProvider from "./CodeupPullRequestProvider.ts";
+import * as CodeupSourceControlProvider from "./CodeupSourceControlProvider.ts";
 
 const it = makeMethods(vitestIt);
 
@@ -63,12 +64,31 @@ function fakeCodeup(
       sent.push(entry);
       void Context.getOrUndefined(fiber.context, FetchHttpClient.RequestInit);
       const route = routes[`${entry.method} ${entry.path}`];
-      const response =
-        route === undefined
-          ? new Response(encodeJson({ errorMessage: "not found" }), { status: 404 })
-          : new Response(encodeJson(typeof route === "function" ? route(entry) : route), {
-              status: options.status ?? 200,
-            });
+      if (route === undefined) {
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(encodeJson({ errorMessage: "not found" }), { status: 404 }),
+          ),
+        );
+      }
+      const resolved = typeof route === "function" ? route(entry) : route;
+      const envelope =
+        resolved !== null &&
+        typeof resolved === "object" &&
+        !Array.isArray(resolved) &&
+        "body" in resolved &&
+        ("headers" in resolved || "status" in resolved)
+          ? (resolved as {
+              readonly body: unknown;
+              readonly headers?: Record<string, string>;
+              readonly status?: number;
+            })
+          : null;
+      const response = new Response(encodeJson(envelope?.body ?? resolved), {
+        status: envelope?.status ?? options.status ?? 200,
+        headers: envelope?.headers,
+      });
       return Effect.succeed(HttpClientResponse.fromWeb(request, response));
     },
   );
@@ -97,6 +117,13 @@ const target = {
   number: 7,
 };
 
+const repository = {
+  id: 6655974,
+  accessLevel: "40",
+  pathWithNamespace: "group/repo",
+  defaultBranch: "master",
+};
+
 const detail = {
   localId: 7,
   title: "Change",
@@ -109,6 +136,7 @@ const detail = {
   updateTime: "2026-09-12T12:30:00Z",
   conflictCheckStatus: "NO_CONFLICT",
   allRequirementsPass: true,
+  sourceCommitId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   author: { userId: "u1", username: "alice", name: "Alice" },
   reviewers: [{ userId: "u2", username: "bob", name: "Bob", reviewOpinionStatus: "PASS" }],
   totalCommentCount: 1,
@@ -132,16 +160,17 @@ const patchSets = [
 describe("CodeupPullRequestProvider", () => {
   it.effect("loads merge request detail, checks, and activity over central OpenAPI paths", () => {
     const server = fakeCodeup({
+      "GET /oapi/v1/codeup/organizations/org-central/repositories/group%2Frepo": repository,
       "GET /oapi/v1/codeup/organizations/org-central/repositories/group%2Frepo/changeRequests/7":
         detail,
       "GET /oapi/v1/codeup/organizations/org-central/repositories/group%2Frepo/changeRequests/7/diffs/patches":
         patchSets,
       "GET /oapi/v1/codeup/organizations/org-central/repositories/group%2Frepo/changeRequests/7/ciCheckList":
         {
-          checkList: [
+          check_list: [
             { taskName: "CI", state: "PASS", buildUrl: "https://flow/1", required: true },
           ],
-          commitStatuses: [{ context: "lint", state: "success" }],
+          commit_statuses: [{ context: "lint", state: "success" }],
         },
       "POST /oapi/v1/codeup/organizations/org-central/repositories/group%2Frepo/changeRequests/7/comments/list":
         [
@@ -166,7 +195,7 @@ describe("CodeupPullRequestProvider", () => {
       "GET /oapi/v1/codeup/organizations/org-central/repositories/group%2Frepo/compares": {
         diffs: [
           {
-            diff: "diff --git a/src/a.ts b/src/a.ts\n",
+            diff: "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1,2 @@\n-old\n+new\n+more\n",
             newPath: "src/a.ts",
             oldPath: "src/a.ts",
           },
@@ -187,13 +216,26 @@ describe("CodeupPullRequestProvider", () => {
       assert.strictEqual(change.reviewDecision, "approved");
       assert.strictEqual(change.checks.length, 2);
       assert.strictEqual(change.checksState, "passing");
+      assert.strictEqual(change.additions, 2);
+      assert.strictEqual(change.deletions, 1);
+      assert.strictEqual(change.changedFiles, 1);
+      assert.strictEqual(change.headSha, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+      assert.isTrue(change.viewerPermissions.actions.includes("merge"));
       const activity = yield* provider.getChangeRequestActivity(target);
       assert.strictEqual(activity.comments.length, 2);
       assert.strictEqual(activity.reviewThreads.length, 1);
       assert.strictEqual(activity.commits[0]?.oid, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+      const revisions = yield* provider.getFileRevisions!({
+        ...target,
+        paths: ["src/a.ts", "missing.ts"],
+      });
+      assert.strictEqual(revisions.revisions.get("src/a.ts"), change.headSha);
+      assert.strictEqual(revisions.revisions.get("missing.ts"), "");
       const compare = server.sent.find((request) => request.path.endsWith("/compares"));
-      assert.strictEqual(compare?.query.get("from"), "master");
-      assert.strictEqual(compare?.query.get("to"), "feature");
+      assert.strictEqual(compare?.query.get("from"), "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+      assert.strictEqual(compare?.query.get("to"), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+      assert.strictEqual(compare?.query.get("sourceType"), "commit");
+      assert.strictEqual(compare?.query.get("targetType"), "commit");
       assert.strictEqual(
         server.sent
           .find((request) => request.path.endsWith("/ciCheckList"))
@@ -204,14 +246,179 @@ describe("CodeupPullRequestProvider", () => {
     }).pipe(Effect.provide(server.layer));
   });
 
+  it.effect("lists by numeric project id and continues across pages", () => {
+    const server = fakeCodeup({
+      "GET /oapi/v1/codeup/organizations/org-central/repositories/group%2Frepo": repository,
+      "GET /oapi/v1/platform/user": { name: "qinyu" },
+      "GET /oapi/v1/codeup/organizations/org-central/changeRequests": (request) => {
+        const page = request.query.get("page") ?? "1";
+        if (page === "1") {
+          return {
+            body: [
+              {
+                localId: 7,
+                title: "Listed",
+                state: "UNDER_REVIEW",
+                sourceBranch: null,
+                sourceRef: "refs/heads/feature",
+                targetBranch: "master",
+                projectId: 6655974,
+                supportMergeFFOnly: true,
+                webUrl: "https://codeup.aliyun.com/group/repo/change/7",
+                updateTime: "2026-09-12T12:30:00Z",
+              },
+            ],
+            headers: { "x-page": "1", "x-next-page": "2" },
+          };
+        }
+        return {
+          body: [
+            {
+              localId: 8,
+              title: "Page two",
+              state: "UNDER_REVIEW",
+              sourceBranch: "other",
+              targetBranch: "master",
+              projectId: 6655974,
+              webUrl: "https://codeup.aliyun.com/group/repo/change/8",
+              updateTime: "2026-09-11T12:30:00Z",
+            },
+          ],
+          headers: { "x-page": "2", "x-next-page": "0" },
+        };
+      },
+      "GET /oapi/v1/codeup/organizations/org-central/repositories/group%2Frepo/changeRequests/7/diffs/patches":
+        patchSets,
+      "GET /oapi/v1/codeup/organizations/org-central/repositories/group%2Frepo/compares": {
+        diffs: [
+          {
+            diff: "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -0,0 +1 @@\n+hi\n",
+            newPath: "a.ts",
+          },
+        ],
+      },
+    });
+    return Effect.gen(function* () {
+      const provider = yield* CodeupPullRequestProvider.make;
+      const listed = yield* provider.listChangeRequests({
+        cwd: "/repo",
+        host: "codeup.aliyun.com",
+        repository: "group/repo",
+        state: "open",
+        involvement: "all",
+        viewer: "alice",
+        limit: 1,
+      });
+      assert.strictEqual(listed.items[0]?.state, "open");
+      assert.strictEqual(listed.items[0]?.headBranch, "feature");
+      assert.strictEqual(listed.items[0]?.baseBranch, "master");
+      assert.isTrue(listed.continues);
+      assert.strictEqual(listed.resumeAfter, "2");
+      const listRequest = server.sent.find((request) => request.path.endsWith("/changeRequests"));
+      assert.strictEqual(listRequest?.query.get("projectIds"), "6655974");
+      assert.strictEqual(listRequest?.query.get("page"), "1");
+      assert.strictEqual(listRequest?.query.get("perPage"), "1");
+
+      const pageTwo = yield* provider.listChangeRequests({
+        cwd: "/repo",
+        host: "codeup.aliyun.com",
+        repository: "group/repo",
+        state: "open",
+        involvement: "all",
+        viewer: "alice",
+        limit: 1,
+        cursor: {
+          updatedBefore: "2026-09-12T12:30:00Z",
+          delivered: 1,
+          resumeAfter: "2",
+        },
+      });
+      assert.strictEqual(pageTwo.items[0]?.number, 8);
+      assert.isFalse(pageTwo.continues);
+
+      const viewer = yield* provider.getViewer({ cwd: "/repo", host: "codeup.aliyun.com" });
+      assert.strictEqual(viewer, "qinyu");
+
+      const permissions = yield* provider.getViewerPermissions(target);
+      assert.isTrue(permissions.actions.includes("merge"));
+
+      assert.isDefined(provider.listChangeRequestStats);
+      const stats = yield* provider.listChangeRequestStats!({
+        cwd: "/repo",
+        host: "codeup.aliyun.com",
+        changeRequests: [{ repository: "group/repo", number: 7 }],
+      });
+      assert.deepStrictEqual(stats, [
+        { repository: "group/repo", number: 7, additions: 1, deletions: 0 },
+      ]);
+    }).pipe(Effect.provide(server.layer));
+  });
+
+  it.effect("hides merge when repository access is read-only", () => {
+    const server = fakeCodeup({
+      "GET /oapi/v1/codeup/organizations/org-central/repositories/group%2Frepo": {
+        ...repository,
+        accessLevel: "20",
+      },
+    });
+    return Effect.gen(function* () {
+      const provider = yield* CodeupPullRequestProvider.make;
+      const permissions = yield* provider.getViewerPermissions(target);
+      assert.isFalse(permissions.actions.includes("merge"));
+      assert.isTrue(permissions.comment);
+    }).pipe(Effect.provide(server.layer));
+  });
+
+  it.effect("maps 401 and 404 OpenAPI failures onto provider reasons", () => {
+    const unauthorized = fakeCodeup(
+      {
+        "GET /oapi/v1/codeup/organizations/org-central/repositories/group%2Frepo": {
+          errorCode: "InvalidToken",
+          errorMessage: "Invalid token.",
+        },
+        "GET /oapi/v1/codeup/organizations/org-central/repositories/group%2Frepo/changeRequests/7": {
+          errorCode: "InvalidToken",
+          errorMessage: "Invalid token.",
+        },
+      },
+      { status: 401 },
+    );
+    const missing = fakeCodeup(
+      {},
+      {
+        status: 404,
+        env: {
+          ALIBABA_CLOUD_YUNXIAO_ACCESS_TOKEN: "pt-env",
+          ALIBABA_CLOUD_YUNXIAO_ORGANIZATION_ID: "org-central",
+        },
+      },
+    );
+    return Effect.gen(function* () {
+      const unauthorizedProvider = yield* CodeupPullRequestProvider.make.pipe(
+        Effect.provide(unauthorized.layer),
+      );
+      const unauthorizedError = yield* unauthorizedProvider.getChangeRequest(target).pipe(Effect.flip);
+      assert.strictEqual(unauthorizedError.reason, "unauthenticated");
+      assert.match(unauthorizedError.detail, /Invalid token/i);
+
+      const missingProvider = yield* CodeupPullRequestProvider.make.pipe(
+        Effect.provide(missing.layer),
+      );
+      const missingError = yield* missingProvider.getChangeRequest(target).pipe(Effect.flip);
+      assert.strictEqual(missingError.reason, "not-found");
+    });
+  });
+
   it.effect("uses Region paths without an organization id", () => {
     const server = fakeCodeup(
       {
+        "GET /oapi/v1/codeup/repositories/group%2Frepo": repository,
         "GET /oapi/v1/codeup/repositories/group%2Frepo/changeRequests/7": detail,
         "GET /oapi/v1/codeup/repositories/group%2Frepo/changeRequests/7/diffs/patches": patchSets,
         "GET /oapi/v1/codeup/repositories/group%2Frepo/changeRequests/7/ciCheckList": {
           checkList: [],
         },
+        "GET /oapi/v1/codeup/repositories/group%2Frepo/compares": { diffs: [] },
       },
       { organizationId: null, env: { ALIBABA_CLOUD_YUNXIAO_ACCESS_TOKEN: "pt-region" } },
     );
@@ -221,6 +428,35 @@ describe("CodeupPullRequestProvider", () => {
       assert.strictEqual(change.title, "Change");
       assert.isTrue(server.sent.every((request) => !request.path.includes("/organizations/")));
     }).pipe(Effect.provide(server.layer));
+  });
+
+  it.effect("probes auth through the platform user endpoint", () => {
+    const authenticated = fakeCodeup({
+      "GET /oapi/v1/platform/user": { username: "alice", name: "Alice" },
+    });
+    const rejected = fakeCodeup(
+      {
+        "GET /oapi/v1/platform/user": {
+          errorCode: "InvalidToken",
+          errorMessage: "Invalid token.",
+        },
+      },
+      { status: 401 },
+    );
+    return Effect.gen(function* () {
+      const ok = yield* CodeupSourceControlProvider.makeDiscovery.pipe(
+        Effect.provide(authenticated.layer),
+      );
+      const auth = yield* ok.probeAuth;
+      assert.strictEqual(auth.status, "authenticated");
+      assert.strictEqual(auth.account._tag === "Some" ? auth.account.value : null, "alice");
+
+      const bad = yield* CodeupSourceControlProvider.makeDiscovery.pipe(
+        Effect.provide(rejected.layer),
+      );
+      const unauth = yield* bad.probeAuth;
+      assert.strictEqual(unauth.status, "unauthenticated");
+    });
   });
 
   it.effect("merges with no-fast-forward and reviews with PASS", () => {

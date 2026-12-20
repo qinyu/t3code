@@ -24,8 +24,11 @@ export const CodeupActor = Schema.Struct({
 export const CodeupChangeRequestDetail = Schema.Struct({
   localId: Schema.Number,
   title: Schema.String,
-  status: Schema.String,
-  sourceBranch: Schema.String,
+  // List payloads use `state`; detail payloads use `status`.
+  status: Schema.optional(Schema.NullOr(Schema.String)),
+  state: Schema.optional(Schema.NullOr(Schema.String)),
+  sourceBranch: Schema.optional(Schema.NullOr(Schema.String)),
+  sourceRef: Schema.optional(Schema.NullOr(Schema.String)),
   targetBranch: Schema.String,
   description: Schema.optional(Schema.NullOr(Schema.String)),
   workInProgress: Schema.optional(Schema.Boolean),
@@ -36,15 +39,29 @@ export const CodeupChangeRequestDetail = Schema.Struct({
   updateTime: Schema.optional(Schema.NullOr(Schema.String)),
   updatedAt: Schema.optional(Schema.NullOr(Schema.String)),
   mergedRevision: Schema.optional(Schema.NullOr(Schema.String)),
+  sourceCommitId: Schema.optional(Schema.NullOr(Schema.String)),
+  projectId: Schema.optional(Schema.Union([Schema.Number, Schema.String])),
   ahead: Schema.optional(Schema.Number),
   behind: Schema.optional(Schema.Number),
   conflictCheckStatus: Schema.optional(Schema.String),
+  hasConflict: Schema.optional(Schema.Boolean),
   allRequirementsPass: Schema.optional(Schema.Boolean),
   supportMergeFastForwardOnly: Schema.optional(Schema.Boolean),
+  supportMergeFFOnly: Schema.optional(Schema.Boolean),
   author: Schema.optional(Schema.NullOr(CodeupActor)),
   reviewers: Schema.optional(Schema.Array(CodeupActor)),
   totalCommentCount: Schema.optional(Schema.Number),
   unResolvedCommentCount: Schema.optional(Schema.Number),
+});
+
+export const CodeupRepository = Schema.Struct({
+  id: Schema.optional(Schema.Union([Schema.Number, Schema.String])),
+  accessLevel: Schema.optional(Schema.Union([Schema.Number, Schema.String])),
+  pathWithNamespace: Schema.optional(Schema.String),
+  defaultBranch: Schema.optional(Schema.NullOr(Schema.String)),
+  httpUrlToRepo: Schema.optional(Schema.String),
+  sshUrlToRepo: Schema.optional(Schema.String),
+  webUrl: Schema.optional(Schema.String),
 });
 
 export const CodeupComment = Schema.Struct({
@@ -123,8 +140,17 @@ export const CodeupCiCheckItem = Schema.Struct({
 
 export const CodeupCiCheckList = Schema.Struct({
   checkList: Schema.optional(Schema.Array(CodeupCiCheckItem)),
+  check_list: Schema.optional(Schema.Array(CodeupCiCheckItem)),
   commitStatuses: Schema.optional(Schema.Array(CodeupCiCheckItem)),
+  commit_statuses: Schema.optional(Schema.Array(CodeupCiCheckItem)),
   status: Schema.optional(Schema.String),
+});
+
+export const CodeupPlatformUser = Schema.Struct({
+  id: Schema.optional(Schema.Union([Schema.String, Schema.Number])),
+  name: Schema.optional(Schema.String),
+  username: Schema.optional(Schema.String),
+  email: Schema.optional(Schema.String),
 });
 
 export function commentsOf(
@@ -143,6 +169,35 @@ export function patchSetsOf(
 ): ReadonlyArray<typeof CodeupPatchSet.Type> {
   if (Array.isArray(list)) return list;
   return (list as { readonly result: ReadonlyArray<typeof CodeupPatchSet.Type> }).result;
+}
+
+export function changeRequestSourceBranch(
+  row: Pick<typeof CodeupChangeRequestDetail.Type, "sourceBranch" | "sourceRef">,
+): string {
+  const branch = row.sourceBranch?.trim();
+  if (branch) return branch;
+  const ref = row.sourceRef?.trim();
+  if (!ref) return "HEAD";
+  const heads = /^refs\/heads\/(.+)$/u.exec(ref);
+  return heads?.[1] ?? ref;
+}
+
+export function supportMergeFastForwardOnly(
+  row: Pick<
+    typeof CodeupChangeRequestDetail.Type,
+    "supportMergeFastForwardOnly" | "supportMergeFFOnly"
+  >,
+): boolean | undefined {
+  return row.supportMergeFastForwardOnly ?? row.supportMergeFFOnly;
+}
+
+export function ciChecksOf(
+  list: typeof CodeupCiCheckList.Type,
+): ReadonlyArray<typeof CodeupCiCheckItem.Type> {
+  return [
+    ...(list.checkList ?? list.check_list ?? []),
+    ...(list.commitStatuses ?? list.commit_statuses ?? []),
+  ];
 }
 
 const UNKNOWN_TIME = "1970-01-01T00:00:00.000Z";
@@ -234,6 +289,59 @@ export function comparePatch(compare: typeof CodeupCompare.Type): string {
     .join("\n");
 }
 
+export function compareDiffStat(compare: typeof CodeupCompare.Type): {
+  readonly additions: number;
+  readonly deletions: number;
+  readonly changedFiles: number;
+} {
+  let additions = 0;
+  let deletions = 0;
+  for (const file of compare.diffs ?? []) {
+    for (const line of (file.diff ?? "").split("\n")) {
+      if (line.startsWith("+") && !line.startsWith("+++")) additions += 1;
+      else if (line.startsWith("-") && !line.startsWith("---")) deletions += 1;
+    }
+  }
+  return { additions, deletions, changedFiles: (compare.diffs ?? []).length };
+}
+
+export function platformUserLogin(user: typeof CodeupPlatformUser.Type): string | null {
+  const login = user.username?.trim() || user.name?.trim();
+  return login || null;
+}
+
+/** Codeup mirrors GitLab access levels: 30+ can push/merge. */
+export function repositoryAllowsWrite(
+  accessLevel: string | number | null | undefined,
+): boolean {
+  if (accessLevel === null || accessLevel === undefined) return true;
+  const level = typeof accessLevel === "number" ? accessLevel : Number(accessLevel);
+  if (!Number.isFinite(level)) return true;
+  return level >= 30;
+}
+
+export function repositoryNumericId(
+  repository: Pick<typeof CodeupRepository.Type, "id">,
+): string | null {
+  if (repository.id === undefined) return null;
+  const id = String(repository.id).trim();
+  return id === "" ? null : id;
+}
+
+export function listPageNumber(resumeAfter: string | undefined): number {
+  const page = Number(resumeAfter ?? "1");
+  return Number.isInteger(page) && page > 0 ? page : 1;
+}
+
+export function changeRequestHeadSha(
+  row: Pick<typeof CodeupChangeRequestDetail.Type, "mergedRevision" | "sourceCommitId">,
+  sourcePatchCommit?: string | null,
+): string | undefined {
+  const sha =
+    row.mergedRevision?.trim() || row.sourceCommitId?.trim() || sourcePatchCommit?.trim() || "";
+  return sha === "" ? undefined : sha;
+}
+
 export function latestSourcePatchSet(
   patchSets: ReadonlyArray<typeof CodeupPatchSet.Type>,
 ): typeof CodeupPatchSet.Type | null {
@@ -242,6 +350,13 @@ export function latestSourcePatchSet(
   );
   const pool = sources.length > 0 ? sources : patchSets;
   return pool.toSorted((left, right) => (right.versionNo ?? 0) - (left.versionNo ?? 0))[0] ?? null;
+}
+
+export function latestTargetPatchSet(
+  patchSets: ReadonlyArray<typeof CodeupPatchSet.Type>,
+): typeof CodeupPatchSet.Type | null {
+  const targets = patchSets.filter((patch) => patch.relatedMergeItemType === "MERGE_TARGET");
+  return targets.toSorted((left, right) => (right.versionNo ?? 0) - (left.versionNo ?? 0))[0] ?? null;
 }
 
 export function patchSetBizId(patch: typeof CodeupPatchSet.Type): string | null {
@@ -255,6 +370,13 @@ export type CodeupChangeRequestStatus =
   | "CLOSED"
   | "MERGED"
   | string;
+
+export function changeRequestStatus(
+  row: Pick<typeof CodeupChangeRequestDetail.Type, "status" | "state">,
+): CodeupChangeRequestStatus {
+  const value = row.status?.trim() || row.state?.trim();
+  return value || "UNDER_REVIEW";
+}
 
 export function mapChangeRequestState(status: CodeupChangeRequestStatus): PullRequestState {
   switch (status) {
@@ -280,13 +402,18 @@ export function mapIsDraft(input: {
 
 export function mapMergeability(input: {
   readonly conflictCheckStatus?: string | undefined;
+  readonly hasConflict?: boolean | undefined;
   readonly allRequirementsPass?: boolean | undefined;
   readonly status?: CodeupChangeRequestStatus | undefined;
 }): PullRequestMergeability {
-  if (input.conflictCheckStatus === "HAS_CONFLICT") return "conflicting";
+  if (input.hasConflict === true || input.conflictCheckStatus === "HAS_CONFLICT") {
+    return "conflicting";
+  }
   if (input.conflictCheckStatus === "CHECKING") return "unknown";
   if (input.status === "TO_BE_MERGED" && input.allRequirementsPass === true) return "mergeable";
-  if (input.conflictCheckStatus === "NO_CONFLICT") return "mergeable";
+  if (input.conflictCheckStatus === "NO_CONFLICT" || input.hasConflict === false) {
+    return "mergeable";
+  }
   return "unknown";
 }
 
