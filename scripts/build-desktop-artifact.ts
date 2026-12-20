@@ -2867,11 +2867,29 @@ export function isDesktopPreviewVersion(version: string): boolean {
   return /-pr\./.test(version) || /-preview\.\d{8}\.\d+$/.test(version);
 }
 
-export function resolveDesktopWebAssetBrand(version: string): WebAssetBrand {
+function isCodeupDesktopBuild(version: string, forkReleaseTag: string | undefined): boolean {
+  return version.trim().endsWith("-codeup") || (forkReleaseTag ?? "").trim().endsWith("-codeup");
+}
+
+export function resolveDesktopWebAssetBrand(
+  version: string,
+  forkReleaseTag: string | undefined = process.env.T3CODE_FORK_RELEASE_TAG,
+): WebAssetBrand {
+  if (isCodeupDesktopBuild(version, forkReleaseTag)) return "codeup";
   return resolveWebAssetBrandForChannel(resolveDesktopUpdateChannel(version));
 }
 
-export function resolveDesktopBuildIconAssets(version: string): DesktopBuildIconAssets {
+export function resolveDesktopBuildIconAssets(
+  version: string,
+  forkReleaseTag: string | undefined = process.env.T3CODE_FORK_RELEASE_TAG,
+): DesktopBuildIconAssets {
+  if (isCodeupDesktopBuild(version, forkReleaseTag)) {
+    return {
+      macIconPng: BRAND_ASSET_PATHS.codeupMacIconPng,
+      linuxIconPng: BRAND_ASSET_PATHS.codeupLinuxIconPng,
+      windowsIconIco: BRAND_ASSET_PATHS.codeupWindowsIconIco,
+    };
+  }
   if (resolveDesktopUpdateChannel(version) === "nightly") {
     return {
       macIconPng: BRAND_ASSET_PATHS.nightlyMacIconPng,
