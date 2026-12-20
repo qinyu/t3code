@@ -10,7 +10,7 @@ export default defineConfig((ctx) => ({
     request_changes_workflow: false,
     allow_author_approval: !isGated(ctx),
     auto_review: {
-      enabled: true,
+      enabled: false,
     },
     pre_merge_checks: {
       docstrings: { mode: "off" },
