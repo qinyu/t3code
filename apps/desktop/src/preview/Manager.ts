@@ -29,7 +29,12 @@ import type {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { matchesKeybindingShortcut, resolveEventKeys } from "@t3tools/shared/keybindings";
-import { normalizePreviewUrl } from "@t3tools/shared/preview";
+import {
+  newPreviewTabId,
+  normalizePreviewUrl,
+  previewOpenUrlMatches,
+  previewReuseBlockedByOwner,
+} from "@t3tools/shared/preview";
 import {
   BrowserWindow,
   ClipboardItem,
@@ -127,8 +132,23 @@ export interface PreviewTabState {
   viewerSize: { readonly width: number; readonly height: number } | null;
   favicon?: DesktopPreviewFavicon;
   serverTab?: { readonly threadId: string; readonly tabId: string };
+  threadId?: string;
+  requestedUrl?: string;
+  automationOwner?: string;
+  reveal?: boolean;
   updatedAt: string;
 }
+
+type DesktopPreviewOpenInput = {
+  readonly threadId: string;
+  readonly url?: string;
+  readonly tabId?: string;
+  readonly reuseExistingTab?: boolean;
+  readonly reveal?: boolean;
+  readonly automationOwner?: string;
+  readonly zoomFactor?: number;
+  readonly colorScheme?: DesktopPreviewTabDefaults["colorScheme"];
+};
 
 const ZOOM_LEVELS: ReadonlyArray<number> = [
   0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0,
@@ -1315,12 +1335,18 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           safeHttpOrigin(current.favicon.pageUrl) !==
             safeHttpOrigin(navStatus.kind === "Idle" ? wc.getURL() : navStatus.url);
         const { favicon: _favicon, ...currentWithoutFavicon } = current;
+        const requestedUrl =
+          current.requestedUrl ??
+          (current.navStatus.kind === "Idle" && navStatus.kind !== "Idle"
+            ? navStatus.url
+            : undefined);
         const state: PreviewTabState = {
           ...(clearFavicon ? currentWithoutFavicon : current),
           navStatus,
           canGoBack: canGoBackNow,
           canGoForward,
           // Guest zoom inherits app zoom; mirroring it would overwrite the tab's own setting.
+          ...(requestedUrl === undefined ? {} : { requestedUrl }),
           updatedAt,
         };
         return [
@@ -1879,9 +1905,15 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     ).pipe(Effect.uninterruptible);
   });
 
+  type DesktopPreviewCreateTabDefaults = DesktopPreviewTabDefaults & {
+    readonly threadId?: string;
+    readonly automationOwner?: string;
+    readonly requestedUrl?: string;
+  };
+
   const createTabUnlocked = Effect.fn("PreviewManager.createTabUnlocked")(function* (
     tabId: string,
-    defaults?: DesktopPreviewTabDefaults,
+    defaults?: DesktopPreviewCreateTabDefaults,
   ) {
     const updatedAt = yield* currentIso;
     const result = yield* SynchronizedRef.modify(
@@ -1894,6 +1926,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       ] => {
         const existing = tabs.get(tabId);
         if (existing) return [{ state: existing, created: false }, tabs] as const;
+        const createdThreadId = defaults?.threadId ?? defaults?.serverTab?.threadId;
         const initial: PreviewTabState = {
           tabId,
           webContentsId: null,
@@ -1904,6 +1937,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           pictureInPicture: false,
           colorScheme: defaults?.colorScheme ?? "system",
           ...(defaults?.serverTab === undefined ? {} : { serverTab: defaults.serverTab }),
+          ...(createdThreadId === undefined ? {} : { threadId: createdThreadId }),
+          ...(defaults?.automationOwner === undefined
+            ? {}
+            : { automationOwner: defaults.automationOwner }),
+          ...(defaults?.requestedUrl === undefined ? {} : { requestedUrl: defaults.requestedUrl }),
           audioMuted: false,
           audible: false,
           controller: "none",
@@ -1928,9 +1966,50 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
 
   const createTab = Effect.fn("PreviewManager.createTab")(function* (
     tabId: string,
-    defaults?: DesktopPreviewTabDefaults,
+    defaults?: DesktopPreviewCreateTabDefaults,
   ) {
     return yield* withTabLifecycleLock(tabId, createTabUnlocked(tabId, defaults));
+  });
+
+  const tabThreadId = (tab: PreviewTabState): string | undefined =>
+    tab.threadId ?? tab.serverTab?.threadId;
+
+  const tabCurrentUrl = (tab: PreviewTabState): string | undefined =>
+    tab.navStatus.kind === "Idle" ? undefined : tab.navStatus.url;
+
+  const findReusableTab = (
+    tabs: ReadonlyMap<string, PreviewTabState>,
+    threadId: string,
+    url: string,
+    automationOwner: string | undefined,
+  ): PreviewTabState | undefined => {
+    let match: PreviewTabState | undefined;
+    for (const tab of tabs.values()) {
+      if (tabThreadId(tab) !== threadId) continue;
+      const currentUrl = tabCurrentUrl(tab);
+      if (
+        !previewOpenUrlMatches({
+          url,
+          ...(currentUrl === undefined ? {} : { currentUrl }),
+          ...(tab.requestedUrl === undefined ? {} : { requestedUrl: tab.requestedUrl }),
+        })
+      )
+        continue;
+      if (previewReuseBlockedByOwner(automationOwner, tab.automationOwner)) continue;
+      if (match === undefined || tab.updatedAt >= match.updatedAt) match = tab;
+    }
+    return match;
+  };
+
+  const getTab = Effect.fn("PreviewManager.getTab")(function* (tabId: string) {
+    const tab = (yield* SynchronizedRef.get(tabsRef)).get(tabId);
+    if (!tab) return yield* new PreviewTabNotFoundError({ tabId });
+    return tab;
+  });
+
+  const listTabs = Effect.fn("PreviewManager.listTabs")(function* (threadId?: string) {
+    const tabs = [...(yield* SynchronizedRef.get(tabsRef)).values()];
+    return threadId === undefined ? tabs : tabs.filter((tab) => tabThreadId(tab) === threadId);
   });
 
   const closeTabUnlocked = Effect.fn("PreviewManager.closeTabUnlocked")(function* (tabId: string) {
@@ -2306,8 +2385,14 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         controller: current?.controller ?? "none",
         capturing: current?.capturing ?? false,
         viewerSize: current?.viewerSize ?? null,
+        requestedUrl: url,
         ...(current?.favicon ? { favicon: current.favicon } : {}),
         ...(current?.serverTab ? { serverTab: current.serverTab } : {}),
+        ...(current?.threadId === undefined ? {} : { threadId: current.threadId }),
+        ...(current?.automationOwner === undefined
+          ? {}
+          : { automationOwner: current.automationOwner }),
+        ...(current?.reveal === undefined ? {} : { reveal: current.reveal }),
         updatedAt,
       };
       return [
@@ -2342,6 +2427,67 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         () => Effect.void,
       ),
     );
+  });
+
+  const open = Effect.fn("PreviewManager.open")(function* (input: DesktopPreviewOpenInput) {
+    const rawUrl = input.url;
+    const normalizedUrl =
+      rawUrl === undefined
+        ? undefined
+        : yield* attempt({ operation: "open.normalizeUrl", tabId: input.tabId ?? "" }, () =>
+            normalizePreviewUrl(rawUrl),
+          );
+    const reuse = input.reuseExistingTab !== false && normalizedUrl !== undefined;
+    if (reuse && normalizedUrl !== undefined) {
+      const existing = findReusableTab(
+        yield* SynchronizedRef.get(tabsRef),
+        input.threadId,
+        normalizedUrl,
+        input.automationOwner,
+      );
+      if (existing) {
+        if (input.reveal === false) return existing;
+        const updatedAt = yield* currentIso;
+        const revealed = yield* SynchronizedRef.modify(tabsRef, (tabs) => {
+          const current = tabs.get(existing.tabId);
+          if (!current) return [existing, tabs] as const;
+          const next: PreviewTabState = { ...current, reveal: true, updatedAt };
+          return [
+            next,
+            replaceMap(tabs, (copy) => {
+              copy.set(existing.tabId, next);
+            }),
+          ] as const;
+        });
+        yield* emitIfCurrent(existing.tabId, revealed);
+        return revealed;
+      }
+    }
+    const tabId = input.tabId ?? newPreviewTabId();
+    yield* createTab(tabId, {
+      threadId: input.threadId,
+      ...(input.zoomFactor === undefined ? {} : { zoomFactor: input.zoomFactor }),
+      ...(input.colorScheme === undefined ? {} : { colorScheme: input.colorScheme }),
+      ...(input.automationOwner === undefined ? {} : { automationOwner: input.automationOwner }),
+      ...(normalizedUrl === undefined ? {} : { requestedUrl: normalizedUrl }),
+    });
+    if (normalizedUrl !== undefined) yield* navigate(tabId, normalizedUrl);
+    const opened = yield* getTab(tabId);
+    if (input.reveal === false) return opened;
+    const updatedAt = yield* currentIso;
+    const revealed = yield* SynchronizedRef.modify(tabsRef, (tabs) => {
+      const current = tabs.get(tabId);
+      if (!current) return [opened, tabs] as const;
+      const next: PreviewTabState = { ...current, reveal: true, updatedAt };
+      return [
+        next,
+        replaceMap(tabs, (copy) => {
+          copy.set(tabId, next);
+        }),
+      ] as const;
+    });
+    yield* emitIfCurrent(tabId, revealed);
+    return revealed;
   });
 
   const withWebContents = Effect.fn("PreviewManager.withWebContents")(function* (
@@ -3944,6 +4090,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     closeTab,
     copyArtifactToClipboard,
     createTab,
+    getTab,
+    listTabs,
+    open,
     findInPage,
     goBack,
     goForward,
@@ -4170,6 +4319,13 @@ export class PreviewManager extends Context.Service<
       tabId: string,
       defaults?: DesktopPreviewTabDefaults,
     ) => Effect.Effect<PreviewTabState, PreviewManagerError>;
+    readonly getTab: (tabId: string) => Effect.Effect<PreviewTabState, PreviewManagerError>;
+    readonly listTabs: (
+      threadId?: string,
+    ) => Effect.Effect<ReadonlyArray<PreviewTabState>, PreviewManagerError>;
+    readonly open: (
+      input: DesktopPreviewOpenInput,
+    ) => Effect.Effect<PreviewTabState, PreviewManagerError>;
     readonly closeTab: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
     readonly registerWebview: (
       tabId: string,
@@ -4351,6 +4507,9 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     ),
     isBrowserPartition: browserSession.isPartition,
     createTab: operations.createTab,
+    getTab: operations.getTab,
+    listTabs: operations.listTabs,
+    open: operations.open,
     closeTab: operations.closeTab,
     registerWebview: operations.registerWebview,
     prepareWebview: operations.prepareWebview,
