@@ -1,5 +1,11 @@
 {
   "a412efdadf33bfca": "このモデルは音声に対応しています。音声設定で「音声をそのまま送信」をオンにできます。",
+  "a33a2febe98283b9": [["repository"], " ", ["tag"]],
+  "7af1b49bc6b7d7d8": [
+    "Unofficial Codeup build. Updates come from ",
+    ["repository"],
+    " *-codeup prereleases."
+  ],
   "86e2b95d33827ca8": "音声設定",
   "fb3692e31c480e22": "録音する",
   "e5b62c3f63ffccc9": "音声対応モデルでは、文字起こしせずに録音を添付します。",
@@ -8109,6 +8115,18 @@
   "da7dbb06eb0521bc": "最新の状態です",
   "1d45e88138b4a837": "更新をダウンロードできます",
   "f44a122983fb1952": "更新をインストールできます",
+  "e047ef8a4e36d18f": [
+    "Install update ",
+    ["version"],
+    " and restart T3 Code (Codeup)?\n\nCurrent version: ",
+    ["current"],
+    "\n\nAny running tasks will be interrupted. Make sure you're ready before continuing."
+  ],
+  "9645598c2ef631a0": [
+    "Install update and restart T3 Code (Codeup)?\n\nCurrent version: ",
+    ["current"],
+    "\n\nAny running tasks will be interrupted. Make sure you're ready before continuing."
+  ],
   "3ac5c5f3a546423a": [
     "更新 ",
     ["version"],

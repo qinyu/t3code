@@ -10,6 +10,12 @@ module.exports = async ({ appOutDir, electronPlatformName, arch, packager }) => 
     console.log(`[server-compile-cache] Skipping unsupported target ${electronPlatformName}`);
     return;
   }
+  // A Windows host can run the packaged app and would write one cache file per loaded module.
+  // Official Windows builds cross-compile on Linux, skip that cache, and stay inside the file budget.
+  if (electronPlatformName === "win32") {
+    console.log("[server-compile-cache] Skipping Windows target");
+    return;
+  }
   // Generating the cache runs the bundle, and a PR preview's bundle must never run next to signing secrets.
   if (process.env.T3CODE_DESKTOP_UNTRUSTED_BUNDLE === "true") {
     console.log("[server-compile-cache] Skipping untrusted bundle");

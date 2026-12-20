@@ -14,6 +14,7 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
 import { ensureLocalApi } from "../../localApi";
+import { desktopUpdateDisplayVersion } from "../../forkAbout";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -241,7 +242,7 @@ function ManualUpdateNotice({
   const messages = useMessages();
   const [dismissed, dismiss] = useLocalStorage("t3code:dismissed-manual-update", "", Schema.String);
   if (dismissed === version) return null;
-  const title = gt`Update ${{ version }} available`;
+  const title = gt`Update ${{ version: desktopUpdateDisplayVersion(version) }} available`;
   return (
     <SidebarMenuItem data-sidebar-update="" className="ms-auto shrink-0">
       <Popover>
@@ -503,7 +504,9 @@ function SidebarUpdateControl() {
       rows={everything.rows}
       notes={
         manualVersion
-          ? [gt`Update T3 Code to ${{ version: manualVersion }} manually on this machine.`]
+          ? [
+              gt`Update T3 Code to ${{ version: desktopUpdateDisplayVersion(manualVersion) }} manually on this machine.`,
+            ]
           : []
       }
       restarts={everything.restarts}
