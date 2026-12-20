@@ -226,17 +226,21 @@ describe("fork DMG install helper", () => {
     const bin = NodePath.join(root, "bin");
     const parent = NodePath.join(root, "Applications");
     const appPath = NodePath.join(parent, "T3 Code (Codeup).app");
-    const busy = NodePath.join(root, "bundle-busy");
+    const helperBin = NodePath.join(
+      appPath,
+      "Contents",
+      "Frameworks",
+      "T3 Code (Codeup) Helper.app",
+      "Contents",
+      "MacOS",
+      "T3 Code (Codeup) Helper",
+    );
+    const logPath = NodePath.join(root, "w.log");
     const opened = NodePath.join(root, "opened");
     await NodeFSP.mkdir(bin);
-    await NodeFSP.mkdir(NodePath.join(appPath, "Contents"), { recursive: true });
+    await NodeFSP.mkdir(NodePath.dirname(helperBin), { recursive: true });
     await NodeFSP.writeFile(NodePath.join(appPath, "Contents", "old"), "old");
-    await NodeFSP.writeFile(busy, "busy");
-    await NodeFSP.writeFile(
-      NodePath.join(bin, "pgrep"),
-      `#!/bin/bash\nif [ -f "${busy}" ]; then exit 0; fi\nexit 1\n`,
-      { mode: 0o755 },
-    );
+    await NodeFSP.copyFile("/bin/sleep", helperBin);
     await NodeFSP.writeFile(NodePath.join(bin, "diskutil"), fakeDiskutil("T3 Code (Codeup).app"), {
       mode: 0o755,
     });
@@ -248,23 +252,45 @@ describe("fork DMG install helper", () => {
       mode: 0o755,
     });
 
+    const bundleProcess = NodeChildProcess.spawn(helperBin, ["30"], { stdio: "ignore" });
+    const bundleExited = new Promise<void>((resolve, reject) => {
+      bundleProcess.once("error", reject);
+      bundleProcess.once("exit", () => resolve());
+    });
     const helper = NodeChildProcess.spawn(
       "bash",
-      [
-        helperPath,
-        "999999",
-        NodePath.join(root, "update.dmg"),
-        appPath,
-        NodePath.join(root, "w.log"),
-      ],
+      [helperPath, "999999", NodePath.join(root, "update.dmg"), appPath, logPath],
       { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } },
     );
     const finished = new Promise<number | null>((resolve, reject) => {
       helper.once("error", reject);
       helper.once("exit", (code) => resolve(code));
     });
+    const logReady = await new Promise<string>((resolve, reject) => {
+      const check = () => {
+        if (!NodeFS.existsSync(logPath)) return;
+        const text = NodeFS.readFileSync(logPath, "utf8");
+        if (
+          text.includes("waiting for bundle processes") ||
+          text.includes("mount attempt") ||
+          text.includes("installed")
+        ) {
+          watcher.close();
+          resolve(text);
+        }
+      };
+      const watcher = NodeFS.watch(root, check);
+      watcher.once("error", reject);
+      check();
+    });
+    expect(logReady).toContain("waiting for bundle processes");
+    expect(logReady).not.toContain("mount attempt");
     expect(NodeFS.existsSync(NodePath.join(appPath, "Contents", "new"))).toBe(false);
-    await NodeFSP.rm(busy);
+    expect(NodeFS.readFileSync(NodePath.join(appPath, "Contents", "old"), "utf8").trim()).toBe(
+      "old",
+    );
+    bundleProcess.kill("SIGTERM");
+    await bundleExited;
     expect(await finished).toBe(0);
     expect(NodeFS.readFileSync(NodePath.join(appPath, "Contents", "new"), "utf8").trim()).toBe(
       "new",
