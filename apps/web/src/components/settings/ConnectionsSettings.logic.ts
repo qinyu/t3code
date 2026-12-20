@@ -6,6 +6,7 @@ import { mSource, msg, plural, part as gtPart } from "gt-react";
 import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
 import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
 import { readHostedPairingRequest } from "../../hostedPairing";
+import { desktopUpdateDisplayVersion } from "../../forkAbout";
 import type { MessageResolver } from "../../i18n/messages";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
 import {
@@ -113,7 +114,9 @@ export function resolveLocalVersionStatusLabel(
   if (!state) return resolve(msg("Up to date"));
   if (state.status === "downloading") {
     return state.availableVersion
-      ? resolve(msg`Downloading update ${{ version: state.availableVersion }}`)
+      ? resolve(
+          msg`Downloading update ${{ version: desktopUpdateDisplayVersion(state.availableVersion) }}`,
+        )
       : resolve(msg("Downloading update"));
   }
   const action = resolveDesktopUpdateButtonAction(state);
@@ -124,12 +127,14 @@ export function resolveLocalVersionStatusLabel(
   ) {
     const version = getDesktopUpdateDownloadedVersion(state);
     return version
-      ? resolve(msg`Update ${{ version }} downloaded`)
+      ? resolve(msg`Update ${{ version: desktopUpdateDisplayVersion(version) }} downloaded`)
       : resolve(msg("Update downloaded"));
   }
   if (action === "download" || state.status === "manual") {
     return state.availableVersion
-      ? resolve(msg`Update ${{ version: state.availableVersion }} available`)
+      ? resolve(
+          msg`Update ${{ version: desktopUpdateDisplayVersion(state.availableVersion) }} available`,
+        )
       : resolve(msg("Update available"));
   }
   if (state.status === "error") {

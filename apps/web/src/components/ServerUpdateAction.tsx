@@ -29,6 +29,7 @@ import { type ComponentProps, useRef, useState } from "react";
 import { type M, mSource, msg, T, useGT, useMessages } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 
+import { readForkAboutRelease } from "~/forkAbout";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { serverEnvironment, updateOutdatedServer } from "~/state/server";
@@ -85,6 +86,7 @@ function refusedCrossing(
 }
 
 function CrossTrackNote() {
+  if (readForkAboutRelease() !== null) return null;
   return (
     <span className="text-muted-foreground text-xs">
       <T>Switch tracks in About → Update track</T>

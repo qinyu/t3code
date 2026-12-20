@@ -482,6 +482,12 @@ export default defineConfig(({ command, mode }) => {
       "import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY": JSON.stringify(
         configuredDesktopUpdateRepository,
       ),
+      "import.meta.env.T3CODE_FORK_UPDATE_REPO": JSON.stringify(
+        process.env.T3CODE_FORK_UPDATE_REPO?.trim() ?? "",
+      ),
+      "import.meta.env.T3CODE_FORK_RELEASE_TAG": JSON.stringify(
+        process.env.T3CODE_FORK_RELEASE_TAG?.trim() ?? "",
+      ),
       "import.meta.env.VITE_RELEASE_CHANNEL": JSON.stringify(configuredReleaseChannel),
       "import.meta.env.APP_VERSION": JSON.stringify(configuredAppVersion),
     },
