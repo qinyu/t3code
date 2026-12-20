@@ -1,5 +1,11 @@
 {
   "a412efdadf33bfca": "此模型支持音频。你可以在语音设置中开启原始音频。",
+  "a33a2febe98283b9": [["repository"], " ", ["tag"]],
+  "7af1b49bc6b7d7d8": [
+    "Unofficial Codeup build. Updates come from ",
+    ["repository"],
+    " *-codeup prereleases."
+  ],
   "86e2b95d33827ca8": "语音设置",
   "fb3692e31c480e22": "录音",
   "e5b62c3f63ffccc9": "当模型支持音频时，直接附加录音，无需转写。",
@@ -7829,6 +7835,18 @@
   "da7dbb06eb0521bc": "已是最新版本",
   "1d45e88138b4a837": "更新已可下载",
   "f44a122983fb1952": "更新已可安装",
+  "e047ef8a4e36d18f": [
+    "安装更新 ",
+    ["version"],
+    " 并重启 T3 Code (Codeup)？\n\n当前版本：",
+    ["current"],
+    "\n\n正在运行的任务会被中断。请确认已准备好再继续。"
+  ],
+  "9645598c2ef631a0": [
+    "安装更新并重启 T3 Code (Codeup)？\n\n当前版本：",
+    ["current"],
+    "\n\n正在运行的任务会被中断。请确认已准备好再继续。"
+  ],
   "3ac5c5f3a546423a": [
     "安装更新 ",
     ["version"],

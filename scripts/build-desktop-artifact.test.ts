@@ -21,6 +21,8 @@ import {
   BuildCommandFailedError,
   readWorkspaceConfig,
   createBuildConfig,
+  resolveDesktopDisplayName,
+  resolveDesktopProductName,
   DESKTOP_FILE_EXCLUSIONS,
   packWindowsServerAsar,
   pruneOnnxBindings,
@@ -414,6 +416,68 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       ),
     ),
   );
+
+  it.effect("names a fork macOS and Windows build T3 Code (Codeup)", () => {
+    const forkTag = "v0.1.18-nightly.20261220.6504-codeup";
+    const previousTag = process.env.T3CODE_FORK_RELEASE_TAG;
+    process.env.T3CODE_FORK_RELEASE_TAG = forkTag;
+    return Effect.gen(function* () {
+      assert.equal(resolveDesktopProductName("0.1.18", ""), "T3 Code (Beta)");
+      assert.equal(resolveDesktopProductName("0.1.18", forkTag), "T3 Code (Codeup)");
+      assert.equal(resolveDesktopDisplayName("0.1.18", forkTag), "T3 Code (Codeup)");
+      assert.equal(resolveDesktopDisplayName("0.1.18", ""), "T3 Code (Beta)");
+      assert.equal(
+        resolveDesktopDisplayName("0.1.18-nightly.20261220.6504", forkTag),
+        "T3 Code (Nightly)",
+      );
+
+      const macConfig = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "0.1.18",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      const winConfig = yield* createBuildConfig(
+        "win",
+        "nsis",
+        "0.1.18",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+
+      assert.equal(macConfig.productName, "T3 Code (Codeup)");
+      assert.equal(winConfig.productName, "T3 Code (Codeup)");
+      assert.equal(
+        (macConfig.mac as { extendInfo: { CFBundleName: string; CFBundleDisplayName: string } })
+          .extendInfo.CFBundleName,
+        "T3 Code (Codeup)",
+      );
+      assert.equal(
+        (macConfig.mac as { extendInfo: { CFBundleDisplayName: string } }).extendInfo
+          .CFBundleDisplayName,
+        "T3 Code (Codeup)",
+      );
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          // oxlint-disable-next-line effecttsgo/process-env-in-effect -- restore the caller environment after the build config reads it
+          if (previousTag === undefined) delete process.env.T3CODE_FORK_RELEASE_TAG;
+          // oxlint-disable-next-line effecttsgo/process-env-in-effect -- restore the caller environment after the build config reads it
+          else process.env.T3CODE_FORK_RELEASE_TAG = previousTag;
+        }),
+      ),
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "pingdotgg/t3code" } }),
+        ),
+      ),
+    );
+  });
 
   // pnpm writes "set this to true or false" placeholders into allowBuilds when a
   // tarball changes. pnpm ignores them, but the release build decode rejects them.

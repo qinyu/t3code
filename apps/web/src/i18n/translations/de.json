@@ -1,5 +1,11 @@
 {
   "a412efdadf33bfca": "Dieses Modell unterstützt Audio. Du kannst Originalaudio in den Spracheinstellungen aktivieren.",
+  "a33a2febe98283b9": [["repository"], " ", ["tag"]],
+  "7af1b49bc6b7d7d8": [
+    "Unofficial Codeup build. Updates come from ",
+    ["repository"],
+    " *-codeup prereleases."
+  ],
   "86e2b95d33827ca8": "Spracheinstellungen",
   "fb3692e31c480e22": "Audio aufnehmen",
   "e5b62c3f63ffccc9": "Wenn das Modell Audio unterstützt, wird die Aufnahme angehängt statt transkribiert.",
@@ -8645,6 +8651,18 @@
   "da7dbb06eb0521bc": "Auf dem neuesten Stand",
   "1d45e88138b4a837": "Update bereit zum Herunterladen",
   "f44a122983fb1952": "Update bereit zum Installieren",
+  "e047ef8a4e36d18f": [
+    "Install update ",
+    ["version"],
+    " and restart T3 Code (Codeup)?\n\nCurrent version: ",
+    ["current"],
+    "\n\nAny running tasks will be interrupted. Make sure you're ready before continuing."
+  ],
+  "9645598c2ef631a0": [
+    "Install update and restart T3 Code (Codeup)?\n\nCurrent version: ",
+    ["current"],
+    "\n\nAny running tasks will be interrupted. Make sure you're ready before continuing."
+  ],
   "3ac5c5f3a546423a": [
     "Update ",
     ["version"],
