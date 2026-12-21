@@ -7,6 +7,11 @@ import type {
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { mSource, msg } from "gt-react";
 
+import {
+  desktopUpdateDisplayVersion,
+  readForkAboutRelease,
+  type ForkAboutRelease,
+} from "../forkAbout";
 import type { MessageResolver } from "../i18n/messages";
 import { channelSwitchLabel } from "./sidebar/updateEverything.logic";
 
@@ -42,7 +47,11 @@ export function getDesktopUpdateReleaseUrl(
 ): string | null {
   const normalizedVersion = version?.trim();
   if (!normalizedVersion) return null;
-  return `${desktopReleaseRepositoryUrl(repository)}/tag/v${encodeURIComponent(normalizedVersion)}`;
+  const tag =
+    readForkAboutRelease() === null
+      ? `v${normalizedVersion}`
+      : desktopUpdateDisplayVersion(normalizedVersion);
+  return `${desktopReleaseRepositoryUrl(repository)}/tag/${encodeURIComponent(tag)}`;
 }
 
 export function getDesktopUpdateReleaseHistoryUrl(
@@ -118,6 +127,7 @@ export const manualUpdateGuidance = msg(
 export function getDesktopUpdateButtonTooltip(
   state: DesktopUpdateState,
   resolve: MessageResolver = mSource,
+  forkRelease: ForkAboutRelease | null = readForkAboutRelease(),
 ): string {
   if (
     state.notAppliedVersion !== undefined &&
@@ -125,7 +135,7 @@ export function getDesktopUpdateButtonTooltip(
     getDesktopUpdateDownloadedVersion(state) === state.notAppliedVersion
   ) {
     return resolve(
-      msg`Update ${{ version: state.notAppliedVersion }} did not apply. Click to retry.`,
+      msg`Update ${{ version: desktopUpdateDisplayVersion(state.notAppliedVersion, forkRelease) }} did not apply. Click to retry.`,
     );
   }
   if (
@@ -134,13 +144,15 @@ export function getDesktopUpdateButtonTooltip(
     state.availableVersion
   ) {
     return resolve(
-      msg`Download failed for ${{ version: state.availableVersion }}. Click to retry.`,
+      msg`Download failed for ${{ version: desktopUpdateDisplayVersion(state.availableVersion, forkRelease) }}. Click to retry.`,
     );
   }
   if (state.status === "available") {
     return state.availableVersion === null
       ? resolve(msg("Update available ready to download"))
-      : resolve(msg`Update ${{ version: state.availableVersion }} ready to download`);
+      : resolve(
+          msg`Update ${{ version: desktopUpdateDisplayVersion(state.availableVersion, forkRelease) }} ready to download`,
+        );
   }
   if (state.status === "downloading") {
     return typeof state.downloadPercent === "number"
@@ -150,23 +162,25 @@ export function getDesktopUpdateButtonTooltip(
   if (state.status === "downloaded") {
     if (state.errorContext === "install" && state.downloadedVersion) {
       return resolve(
-        msg`Install failed for ${{ version: state.downloadedVersion }}. Click to retry.`,
+        msg`Install failed for ${{ version: desktopUpdateDisplayVersion(state.downloadedVersion, forkRelease) }}. Click to retry.`,
       );
     }
     const version = state.downloadedVersion ?? state.availableVersion;
     return version === null
       ? resolve(msg("Update ready downloaded. Click to restart and install."))
-      : resolve(msg`Update ${{ version }} downloaded. Click to restart and install.`);
+      : resolve(
+          msg`Update ${{ version: desktopUpdateDisplayVersion(version, forkRelease) }} downloaded. Click to restart and install.`,
+        );
   }
   if (state.status === "error") {
     if (state.errorContext === "install" && state.downloadedVersion) {
       return resolve(
-        msg`Install failed for ${{ version: state.downloadedVersion }}. Click to retry.`,
+        msg`Install failed for ${{ version: desktopUpdateDisplayVersion(state.downloadedVersion, forkRelease) }}. Click to retry.`,
       );
     }
     if (state.downloadedVersion) {
       return resolve(
-        msg`Update ${{ version: state.downloadedVersion }} downloaded. Click to restart and install.`,
+        msg`Update ${{ version: desktopUpdateDisplayVersion(state.downloadedVersion, forkRelease) }} downloaded. Click to restart and install.`,
       );
     }
     if (state.trackMismatch !== undefined) {
@@ -210,10 +224,30 @@ export function getDesktopUpdateCardTitle(
 }
 
 export function getDesktopUpdateInstallConfirmationMessage(
-  state: Pick<DesktopUpdateState, "availableVersion" | "downloadedVersion">,
+  state: Pick<DesktopUpdateState, "availableVersion" | "downloadedVersion" | "currentVersion">,
   resolve: MessageResolver = mSource,
+  forkRelease: ForkAboutRelease | null = readForkAboutRelease(),
 ): string {
   const version = state.downloadedVersion ?? state.availableVersion;
+  if (forkRelease !== null) {
+    const current = desktopUpdateDisplayVersion(state.currentVersion, forkRelease);
+    const target = version === null ? null : desktopUpdateDisplayVersion(version, forkRelease);
+    return target
+      ? resolve(
+          msg`Install update ${{ version: target }} and restart T3 Code (Codeup)?
+
+Current version: ${{ current }}
+
+Any running tasks will be interrupted. Make sure you're ready before continuing.`,
+        )
+      : resolve(
+          msg`Install update and restart T3 Code (Codeup)?
+
+Current version: ${{ current }}
+
+Any running tasks will be interrupted. Make sure you're ready before continuing.`,
+        );
+  }
   return version
     ? resolve(
         msg`Install update ${{ version }} and restart T3 Code?

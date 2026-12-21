@@ -72,4 +72,36 @@ describe("DesktopEnvironment", () => {
       assert.equal(production.stateDir, "/Users/alice/.t3/userdata");
     }),
   );
+
+  it.effect("shows Codeup for a fork build and keeps official stage names", () =>
+    Effect.sync(() => {
+      assert.deepEqual(
+        DesktopEnvironment.resolveDesktopAppBranding({
+          isDevelopment: false,
+          appVersion: "0.1.18",
+          forkReleaseTag: "v0.1.18-nightly.20261220.6504-codeup",
+        }),
+        {
+          baseName: "T3 Code",
+          stageLabel: "Codeup",
+          displayName: "T3 Code (Codeup)",
+        },
+      );
+      assert.equal(
+        DesktopEnvironment.resolveDesktopAppBranding({
+          isDevelopment: false,
+          appVersion: "0.1.18",
+        }).displayName,
+        "T3 Code (Beta)",
+      );
+      assert.equal(
+        DesktopEnvironment.resolveDesktopAppBranding({
+          isDevelopment: false,
+          appVersion: "0.1.18-nightly.20261220.6504",
+          forkReleaseTag: "v0.1.18-nightly.20261220.6504-codeup",
+        }).displayName,
+        "T3 Code (Nightly)",
+      );
+    }),
+  );
 });

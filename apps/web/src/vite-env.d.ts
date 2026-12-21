@@ -16,6 +16,8 @@ interface ImportMetaEnv {
   readonly VITE_RELAY_OTLP_TRACES_DATASET: string;
   readonly VITE_RELAY_OTLP_TRACES_TOKEN: string;
   readonly T3CODE_DESKTOP_UPDATE_REPOSITORY: string;
+  readonly T3CODE_FORK_UPDATE_REPO: string;
+  readonly T3CODE_FORK_RELEASE_TAG: string;
   readonly APP_VERSION: string;
 }
 

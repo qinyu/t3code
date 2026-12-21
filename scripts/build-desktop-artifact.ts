@@ -780,12 +780,13 @@ export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<Wi
     missingFiles: Schema.optionalKey(Schema.Array(Schema.String)),
     fileCount: Schema.optionalKey(Schema.Int),
     fileLimit: Schema.optionalKey(Schema.Int),
+    fileSummary: Schema.optionalKey(Schema.String),
     cause: Schema.optionalKey(Schema.Defect()),
   },
 ) {
   override get message(): string {
     if (this.reason === "file-limit-exceeded") {
-      return `Windows packaged payload contains ${String(this.fileCount)} files; expected at most ${String(this.fileLimit)}.`;
+      return `Windows packaged payload contains ${String(this.fileCount)} files; expected at most ${String(this.fileLimit)}.${this.fileSummary ? ` ${this.fileSummary}` : ""}`;
     }
     if (this.reason === "unpacked-native-missing") {
       return `Windows server sidecar is missing ${String(this.missingFiles?.length ?? 0)} unpacked native files.`;
@@ -2866,11 +2867,29 @@ export function isDesktopPreviewVersion(version: string): boolean {
   return /-pr\./.test(version) || /-preview\.\d{8}\.\d+$/.test(version);
 }
 
-export function resolveDesktopWebAssetBrand(version: string): WebAssetBrand {
+function isCodeupDesktopBuild(version: string, forkReleaseTag: string | undefined): boolean {
+  return version.trim().endsWith("-codeup") || (forkReleaseTag ?? "").trim().endsWith("-codeup");
+}
+
+export function resolveDesktopWebAssetBrand(
+  version: string,
+  forkReleaseTag: string | undefined = process.env.T3CODE_FORK_RELEASE_TAG,
+): WebAssetBrand {
+  if (isCodeupDesktopBuild(version, forkReleaseTag)) return "codeup";
   return resolveWebAssetBrandForChannel(resolveDesktopUpdateChannel(version));
 }
 
-export function resolveDesktopBuildIconAssets(version: string): DesktopBuildIconAssets {
+export function resolveDesktopBuildIconAssets(
+  version: string,
+  forkReleaseTag: string | undefined = process.env.T3CODE_FORK_RELEASE_TAG,
+): DesktopBuildIconAssets {
+  if (isCodeupDesktopBuild(version, forkReleaseTag)) {
+    return {
+      macIconPng: BRAND_ASSET_PATHS.codeupMacIconPng,
+      linuxIconPng: BRAND_ASSET_PATHS.codeupLinuxIconPng,
+      windowsIconIco: BRAND_ASSET_PATHS.codeupWindowsIconIco,
+    };
+  }
   if (resolveDesktopUpdateChannel(version) === "nightly") {
     return {
       macIconPng: BRAND_ASSET_PATHS.nightlyMacIconPng,
@@ -2901,10 +2920,24 @@ export function resolvePackageManagerUserAgent(packageManager: string): string {
   return `${trimmed.slice(0, versionSeparator)}/${trimmed.slice(versionSeparator + 1)}`;
 }
 
-export function resolveDesktopProductName(version: string): string {
-  return resolveDesktopUpdateChannel(version) === "nightly"
-    ? "T3 Code (Nightly)"
-    : (desktopPackageJson.productName ?? "T3 Code");
+export function resolveDesktopProductName(
+  version: string,
+  forkReleaseTag = process.env.T3CODE_FORK_RELEASE_TAG?.trim() ?? "",
+): string {
+  if (resolveDesktopUpdateChannel(version) === "nightly") {
+    return "T3 Code (Nightly)";
+  }
+  if (forkReleaseTag.endsWith("-codeup")) {
+    return "T3 Code (Codeup)";
+  }
+  return desktopPackageJson.productName ?? "T3 Code";
+}
+
+export function resolveDesktopDisplayName(
+  version: string,
+  forkReleaseTag = process.env.T3CODE_FORK_RELEASE_TAG?.trim() ?? "",
+): string {
+  return resolveDesktopProductName(version, forkReleaseTag);
 }
 
 export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
@@ -3015,6 +3048,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
           "T3 Code lets commands run by terminals and coding agents control other apps.",
         NSSpeechRecognitionUsageDescription:
           "T3 Code transcribes your dictation on this Mac when you choose Apple Speech.",
+        CFBundleName: resolveDesktopDisplayName(version),
+        CFBundleDisplayName: resolveDesktopDisplayName(version),
         // macOS lists an app under Default web browser only when it opens web
         // pages as documents as well as http and https links (see protocols).
         CFBundleDocumentTypes: [
@@ -3359,11 +3394,11 @@ function collectUnpackedAsarFiles(
   return output;
 }
 
-const countPayloadFiles = Effect.fn("desktopArtifact.countPayloadFiles")(function* (root: string) {
+const listPayloadFiles = Effect.fn("desktopArtifact.listPayloadFiles")(function* (root: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const pendingDirectories = [root];
-  let count = 0;
+  const files: string[] = [];
 
   while (pendingDirectories.length > 0) {
     const directory = pendingDirectories.pop();
@@ -3375,13 +3410,26 @@ const countPayloadFiles = Effect.fn("desktopArtifact.countPayloadFiles")(functio
       if (kind === "Directory") {
         pendingDirectories.push(entryPath);
       } else if (kind === "File") {
-        count += 1;
+        files.push(path.relative(root, entryPath).replaceAll("\\", "/"));
       }
     }
   }
 
-  return count;
+  return files;
 });
+
+function summarizePayloadFiles(files: ReadonlyArray<string>): string {
+  const groups = new Map<string, number>();
+  for (const file of files) {
+    const parts = file.split("/");
+    const group = parts.length > 2 ? `${parts[0]}/${parts[1]}` : (parts[0] ?? file);
+    groups.set(group, (groups.get(group) ?? 0) + 1);
+  }
+  return [...groups.entries()]
+    .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
+    .map(([group, count]) => `${group}=${String(count)}`)
+    .join(", ");
+}
 
 export const verifyWindowsPrimaryFffNativeLoad = Effect.fn(
   "desktopArtifact.verifyWindowsPrimaryFffNativeLoad",
@@ -3692,13 +3740,15 @@ export const validateWindowsPackagedPayload = Effect.fn(
     }
   }
 
-  const fileCount = yield* countPayloadFiles(packagedAppDir);
+  const payloadFiles = yield* listPayloadFiles(packagedAppDir);
+  const fileCount = payloadFiles.length;
   if (fileCount > fileLimit) {
     return yield* new WindowsPackagedPayloadValidationError({
       reason: "file-limit-exceeded",
       packagedAppDir,
       fileCount,
       fileLimit,
+      fileSummary: summarizePayloadFiles(payloadFiles),
     });
   }
 

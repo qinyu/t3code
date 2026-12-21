@@ -1,5 +1,11 @@
 {
   "a412efdadf33bfca": "Dieses Modell unterstützt Audio. Du kannst Originalaudio in den Spracheinstellungen aktivieren.",
+  "a33a2febe98283b9": [["repository"], " ", ["tag"]],
+  "7af1b49bc6b7d7d8": [
+    "Unofficial Codeup build. Updates come from ",
+    ["repository"],
+    " *-codeup prereleases."
+  ],
   "86e2b95d33827ca8": "Spracheinstellungen",
   "fb3692e31c480e22": "Audio aufnehmen",
   "e5b62c3f63ffccc9": "Wenn das Modell Audio unterstützt, wird die Aufnahme angehängt statt transkribiert.",
@@ -8647,6 +8653,18 @@
   "da7dbb06eb0521bc": "Auf dem neuesten Stand",
   "1d45e88138b4a837": "Update bereit zum Herunterladen",
   "f44a122983fb1952": "Update bereit zum Installieren",
+  "e047ef8a4e36d18f": [
+    "Install update ",
+    ["version"],
+    " and restart T3 Code (Codeup)?\n\nCurrent version: ",
+    ["current"],
+    "\n\nAny running tasks will be interrupted. Make sure you're ready before continuing."
+  ],
+  "9645598c2ef631a0": [
+    "Install update and restart T3 Code (Codeup)?\n\nCurrent version: ",
+    ["current"],
+    "\n\nAny running tasks will be interrupted. Make sure you're ready before continuing."
+  ],
   "3ac5c5f3a546423a": [
     "Update ",
     ["version"],
@@ -18436,6 +18454,18 @@
   "9e5b039959e38eb3": "Mit einem API-Token statt eines Zugriffstokens.",
   "6a1b4100eb1d93cb": "Erreicht jedes Repository, auf das dein Atlassian-Konto zugreifen kann.",
   "f747f15315fb3022": "API-Token erstellen",
+  "93feeede8aa09e82": "Personal access token",
+  "efdb8d0c28a7a363": "A Yunxiao personal access token (`pt-…`), sent as `x-yunxiao-token`. Used before ALIBABA_CLOUD_YUNXIAO_ACCESS_TOKEN. Minimum scopes: platform user read-only (/oapi/v1/platform/user); Codeup repository read/write (list repositories, create repositories, read protected branches); merge request read/write (list, details, create, merge, close, reopen, comment, review); automated checks and commit status read-only (ciCheckList / checkRuns).",
+  "034a875bc69c1502": "Request a PAT",
+  "07d5e34da150f470": "How to obtain a personal access token",
+  "f93690fc3b338c77": "Organization ID",
+  "9f05cf1e976ad560": "Central edition (codeup.aliyun.com). Leave empty to infer the 24-hex organization ID from the first segment of the repository path. Region edition can also leave this empty.",
+  "337623a265b08bf7": "View organization ID",
+  "b76439f15072036f": "How to obtain an organization ID",
+  "43f1e517b0d8f644": "API base URL",
+  "16277defa68d060a": "Central edition uses openapi-rdc.aliyuncs.com. Region edition uses the instance OpenAPI domain.",
+  "9a6479ec319a5913": "Web host",
+  "952c9b585d0a09f6": "Hostname of git remotes and merge-request links. Central edition uses codeup.aliyun.com.",
   "733db4a56e82c7a4": "Ein git.cafe-Token, das vor CAFE_TOKEN und dem cafe-Login verwendet wird, damit GitCafe ohne angemeldete CLI funktioniert.",
   "cac6fd72a138de86": "z. B. --chrome",
   "517b443f80c8d58e": "z. B. 300000",
@@ -23995,5 +24025,12 @@
   "c92bbabf1eecd3d7": "Beitrittsanfragen für T3 Connect",
   "af82430ae1f4707a": "Benachrichtigen, wenn eine Maschine beitreten möchte. Wenn du die Benachrichtigung schließt oder die Anfrage ablehnst, erhältst du 24 Stunden lang keine neuen Benachrichtigungen.",
   "01a419e11bbdf6df": "Maschine hinzufügen",
-  "db97f5806fa2df30": "Gemeldeter Name"
+  "db97f5806fa2df30": "Gemeldeter Name",
+  "bfbe6ab62933b0c3": "Approve this merge request",
+  "23344162b2030563": "This keeps a merge commit (no-fast-forward) and deletes the source branch when that branch can be deleted.",
+  "e1609479ef833e4e": "Conflicts",
+  "70450f976f95d20f": "Not ready",
+  "d86e0aa93bd34c71": "Approve this merge request?",
+  "3cb311f7abef7d2c": "This submits +1. The same account does not add a second approval.",
+  "0c89fee7c7831202": "Approved +1"
 }

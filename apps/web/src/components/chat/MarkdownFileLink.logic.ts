@@ -58,6 +58,10 @@ export function shouldUseMarkdownFileBrowserPrimaryAction(input: {
   canOpenInEditor: boolean;
   canOpenInBrowser: boolean;
   canOpenInPanel: boolean;
+  filePath: string;
 }): boolean {
-  return input.canOpenInBrowser && !input.canOpenInEditor && !input.canOpenInPanel;
+  if (!input.canOpenInBrowser) return false;
+  // Local HTML is opened to see the page; source stays on the context menu and file panel.
+  if (/\.html?$/i.test(input.filePath)) return true;
+  return !input.canOpenInEditor && !input.canOpenInPanel;
 }

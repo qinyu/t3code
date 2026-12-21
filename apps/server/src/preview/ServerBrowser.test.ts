@@ -4167,3 +4167,70 @@ it.live(
       }),
     ).pipe(Effect.provide(layer)),
 );
+
+it.effect("preview_open reuses a same-URL tab the caller may act on", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const broker = yield* Broker.PreviewAutomationBroker;
+      const manager = yield* Manager.PreviewManager;
+      yield* ServerBrowser.ServerBrowser;
+      yield* Effect.yieldNow;
+
+      const first = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { url: "http://localhost:5173/reuse", show: false },
+      });
+      const reused = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { url: "localhost:5173/reuse", show: false },
+      });
+      expect(reused.tabId).toBe(first.tabId);
+
+      const forced = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { url: "http://localhost:5173/reuse", reuseExistingTab: false, show: false },
+      });
+      expect(forced.tabId).not.toBe(first.tabId);
+
+      const otherUrl = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { url: "http://localhost:5173/other", reuseExistingTab: false, show: false },
+      });
+      expect(otherUrl.tabId).not.toBe(first.tabId);
+
+      const unclaimed = yield* manager.open({
+        threadId: scope.thread.threadId,
+        url: "http://localhost:4173/user",
+        runtime: "server",
+      });
+      const reusedUnclaimed = yield* broker.invoke<PreviewAutomationStatus>({
+        scope: asSession("agent-b"),
+        operation: "open",
+        input: { url: "localhost:4173/user", show: false },
+      });
+      expect(reusedUnclaimed.tabId).toBe(unclaimed.tabId);
+
+      const foreign = yield* broker.invoke<PreviewAutomationStatus>({
+        scope: asSession("agent-c"),
+        operation: "open",
+        input: { url: "http://localhost:5173/reuse", show: false },
+      });
+      expect(foreign.tabId).not.toBe(first.tabId);
+
+      const otherThread = {
+        ...scope,
+        thread: { ...scope.thread, threadId: ThreadId.make("other-browser-thread") },
+      };
+      const isolated = yield* broker.invoke<PreviewAutomationStatus>({
+        scope: otherThread,
+        operation: "open",
+        input: { url: "http://localhost:5173/reuse", show: false },
+      });
+      expect(isolated.tabId).not.toBe(first.tabId);
+    }),
+  ).pipe(Effect.provide(layer)),
+);

@@ -55,7 +55,11 @@ import { AgentScope, agentScopeLauncherScript } from "@t3tools/shared/AgentScope
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { appLinkUrl } from "@t3tools/shared/appLinks";
-import { normalizePreviewUrl } from "@t3tools/shared/preview";
+import {
+  normalizePreviewUrl,
+  previewOpenUrlMatches,
+  previewUrlsMatch,
+} from "@t3tools/shared/preview";
 import { resolvePreviewViewport } from "@t3tools/shared/previewViewport";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -1977,6 +1981,32 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const sameUrlReusableTab = async (threadId: string, url: string, agentSessionId: string) => {
+    const { sessions } = await runPromise(manager.list({ threadId: ThreadId.make(threadId) }));
+    const candidates = sessions
+      .filter((session) => {
+        if (session.runtime !== undefined && session.runtime !== "server") return false;
+        if (session.navStatus._tag === "Idle" && session.requestedUrl === undefined) return false;
+        return previewOpenUrlMatches({
+          url,
+          ...(session.navStatus._tag === "Idle" ? {} : { currentUrl: session.navStatus.url }),
+          ...(session.requestedUrl === undefined ? {} : { requestedUrl: session.requestedUrl }),
+        });
+      })
+      .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+    for (const session of candidates) {
+      const tab = await runPromise(
+        findTab(threadId, session.tabId).pipe(
+          Effect.catchTags({
+            ServerBrowserTabNotFoundError: () => Effect.void,
+          }),
+        ),
+      );
+      if (tab?.control.agentCanActNow(agentSessionId)) return tab;
+    }
+    return undefined;
+  };
+
   const openingReservations = () =>
     [...pendingTabs.entries()].filter(([key]) => !tabs.has(key)).map(([, pending]) => pending);
   const serverAtTabLimit = () => tabs.size + openingReservations().length >= SERVER_TAB_LIMIT;
@@ -2059,6 +2089,7 @@ const make = Effect.gen(function* () {
         manager
           .open({
             ...input,
+            reuseExistingTab: false,
             beforePublish: (snapshot) => {
               pendingTabs.delete(key);
               key = tabKey(snapshot.threadId, snapshot.tabId);
@@ -2873,9 +2904,14 @@ const make = Effect.gen(function* () {
         const open = input as PreviewAutomationOpenInput;
         const url = open.url === undefined ? undefined : normalizePreviewUrl(open.url);
         const reuse = open.reuseExistingTab ?? true;
+        const sameUrlTab =
+          reuse && url !== undefined && !request.tabIdExplicit
+            ? await sameUrlReusableTab(request.threadId, url, request.agentSessionId)
+            : undefined;
         if (
           reuse &&
           !request.tabIdExplicit &&
+          sameUrlTab === undefined &&
           [...tabs.values()].filter(
             (tab) =>
               tab.threadId === request.threadId && tab.control.agentId === request.agentSessionId,
@@ -2887,7 +2923,8 @@ const make = Effect.gen(function* () {
           });
 
         const found =
-          reuse && request.tabId !== undefined
+          sameUrlTab ??
+          (reuse && request.tabId !== undefined
             ? await runPromise(
                 findTab(request.threadId, request.tabId).pipe(
                   Effect.catchTags({
@@ -2895,7 +2932,7 @@ const make = Effect.gen(function* () {
                   }),
                 ),
               )
-            : undefined;
+            : undefined);
         if (reuse && request.tabIdExplicit && !found) {
           const { sessions } = await runPromise(
             manager.list({ threadId: ThreadId.make(request.threadId) }),
@@ -2912,7 +2949,10 @@ const make = Effect.gen(function* () {
         }
         // Reusing another session's tab requires explicit tabId; reading it grants no implicit takeover.
         const existing =
-          found && (request.tabIdExplicit || found.control.agentId === request.agentSessionId)
+          found &&
+          (found === sameUrlTab ||
+            request.tabIdExplicit ||
+            found.control.agentId === request.agentSessionId)
             ? found
             : undefined;
         const navigationTimeout = Math.min(request.timeoutMs, NAVIGATION_TIMEOUT_MS);
@@ -2950,7 +2990,8 @@ const make = Effect.gen(function* () {
                 reason: "dialogPending",
               });
             if (existing) {
-              if (url) await navigate(tab, url, "load", navigationTimeout);
+              if (url && !previewUrlsMatch(tab.page.url(), url))
+                await navigate(tab, url, "load", navigationTimeout);
             } else {
               // A failed open returns no tabId; a leftover hidden tab would block later reuse.
               await Promise.resolve(tab.initialNavigation)

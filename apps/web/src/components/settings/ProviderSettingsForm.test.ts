@@ -55,6 +55,36 @@ describe("ProviderSettingsForm helpers", () => {
     });
   });
 
+  it("shows Codeup settings links beside the token and organization ID", () => {
+    const settingsSchema = sourceControlClients.get("codeup").settings;
+    if (settingsSchema === undefined) throw new Error("Codeup has no settings schema");
+    const fields = deriveProviderSettingsFields({ settingsSchema });
+    const token = fields.find((field) => field.key === "token");
+    const organizationId = fields.find((field) => field.key === "organizationId");
+
+    expect(token).toMatchObject({
+      control: "password",
+      secret: true,
+      label: "Personal access token",
+    });
+    expect(token?.description).toContain("Minimum scopes:");
+    expect(token?.descriptionLinks?.map((link) => link.href)).toEqual([
+      "https://account-devops.aliyun.com/settings/personalAccessToken/index",
+      "https://help.aliyun.com/zh/yunxiao/developer-reference/obtain-personal-access-token",
+    ]);
+    expect(organizationId?.description).toContain("24-hex");
+    expect(organizationId?.descriptionLinks?.map((link) => link.label)).toEqual([
+      "View organization ID",
+      "How to obtain an organization ID",
+    ]);
+    expect(fields.map((field) => field.label)).toEqual([
+      "Personal access token",
+      "Organization ID",
+      "API base URL",
+      "Web host",
+    ]);
+  });
+
   it("keeps every masked field as a stored secret and offers a reference only where typed so", () => {
     const settingsSchema = makeProviderSettingsSchema({
       token: TrimmedString.pipe(

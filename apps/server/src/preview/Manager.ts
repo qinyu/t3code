@@ -17,6 +17,8 @@ import {
   isPreviewUrlNormalizationError,
   newPreviewTabId,
   normalizePreviewUrl,
+  previewOpenUrlMatches,
+  previewReuseBlockedByOwner,
 } from "@t3tools/shared/preview";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -101,6 +103,35 @@ const sessionsForThread = (
     if (session.threadId === threadId) out.push(session);
   }
   return out;
+};
+
+const snapshotUrl = (snapshot: PreviewSessionSnapshot): string | undefined =>
+  snapshot.navStatus._tag === "Idle" ? undefined : snapshot.navStatus.url;
+
+const findReusablePreviewSession = (
+  state: ManagerState,
+  threadId: string,
+  url: string,
+  automationOwner: string | undefined,
+): PreviewSessionState | undefined => {
+  let match: PreviewSessionState | undefined;
+  for (const session of sessionsForThread(state, threadId)) {
+    const current = snapshotUrl(session.snapshot);
+    if (
+      !previewOpenUrlMatches({
+        url,
+        ...(current === undefined ? {} : { currentUrl: current }),
+        ...(session.snapshot.requestedUrl === undefined
+          ? {}
+          : { requestedUrl: session.snapshot.requestedUrl }),
+      })
+    )
+      continue;
+    if (previewReuseBlockedByOwner(automationOwner, session.snapshot.automationOwner)) continue;
+    if (match === undefined || session.snapshot.updatedAt >= match.snapshot.updatedAt)
+      match = session;
+  }
+  return match;
 };
 
 const normalizeUrl = (rawUrl: string): Effect.Effect<string, PreviewInvalidUrlError> =>
@@ -192,14 +223,16 @@ export const make = Effect.gen(function* PreviewManagerMake() {
   const open: PreviewManager["Service"]["open"] = Effect.fn("PreviewManager.open")(
     function* (input) {
       const runtime = input.runtime;
+      const normalizedUrl = input.url === undefined ? undefined : yield* normalizeUrl(input.url);
+      const reuse = input.reuseExistingTab !== false && normalizedUrl !== undefined;
       // Persisted client surfaces must not bind to a different tab after a server restart.
       const tabId = `${newPreviewTabId()}${runtime === "server" ? `_${serverEpoch}` : ""}`;
       const updatedAt = yield* currentIsoTimestamp;
       const snapshot: PreviewSessionSnapshot = {
         threadId: input.threadId,
         tabId,
-        navStatus: input.url
-          ? { _tag: "Loading", url: yield* normalizeUrl(input.url), title: "" }
+        navStatus: normalizedUrl
+          ? { _tag: "Loading", url: normalizedUrl, title: "" }
           : { _tag: "Idle" },
         canGoBack: false,
         canGoForward: false,
@@ -213,10 +246,44 @@ export const make = Effect.gen(function* PreviewManagerMake() {
           : {}),
         ...(input.reveal === undefined ? {} : { reveal: input.reveal }),
         ...(input.openerTabId === undefined ? {} : { openerTabId: input.openerTabId }),
+        ...(normalizedUrl === undefined ? {} : { requestedUrl: normalizedUrl }),
         updatedAt,
       };
-      yield* SynchronizedRef.modifyEffect(stateRef, (state) =>
+      return yield* SynchronizedRef.modifyEffect(stateRef, (state) =>
         Effect.gen(function* () {
+          if (reuse) {
+            const existing = findReusablePreviewSession(
+              state,
+              input.threadId,
+              normalizedUrl,
+              input.automationOwner,
+            );
+            if (existing) {
+              if (input.reveal === false) return [existing.snapshot, state] as const;
+              const revealed: PreviewSessionSnapshot = {
+                ...existing.snapshot,
+                reveal: true,
+                revealRequest: { id: yield* random.uuidV4(), force: true },
+                updatedAt: yield* currentIsoTimestamp,
+              };
+              const revision = state.revision + 1;
+              const sessions = new Map(state.sessions);
+              sessions.set(compositeKey(input.threadId, existing.tabId), {
+                ...existing,
+                snapshot: revealed,
+              });
+              yield* PubSub.publish(eventsPubSub, {
+                type: "navigated",
+                threadId: input.threadId,
+                tabId: existing.tabId,
+                createdAt: revealed.updatedAt,
+                serverEpoch,
+                revision,
+                snapshot: revealed,
+              });
+              return [revealed, { sessions, revision }] as const;
+            }
+          }
           const revision = state.revision + 1;
           const sessions = new Map(state.sessions);
           sessions.set(compositeKey(input.threadId, tabId), {
@@ -237,7 +304,6 @@ export const make = Effect.gen(function* PreviewManagerMake() {
           return [snapshot, { sessions, revision }] as const;
         }),
       );
-      return snapshot;
     },
   );
 
@@ -257,6 +323,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
           canGoBack: input.canGoBack,
           canGoForward: input.canGoForward,
           viewport: session.snapshot.viewport ?? FILL_PREVIEW_VIEWPORT,
+          ...(input.requestedUrl === undefined ? {} : { requestedUrl: input.requestedUrl }),
           updatedAt,
         };
         const emit: PreviewEventDraft =
