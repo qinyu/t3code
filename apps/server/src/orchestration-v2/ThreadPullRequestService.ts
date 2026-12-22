@@ -188,14 +188,24 @@ export const make = Effect.gen(function* () {
           : [],
       ),
     );
+    // Prefer the worktree's live branch over a stale thread.branch so an agent that cut a fix
+    // branch in the worktree still auto-links the open MR. Tracked folders switched away from
+    // that live branch stay skipped.
+    const worktreeBranch =
+      thread.worktreePath === null
+        ? thread.branch
+        : yield* git.readNonDefaultBranch(thread.worktreePath).pipe(
+            Effect.orElseSucceed(() => thread.branch),
+          );
+    const expectedBranch = worktreeBranch ?? thread.branch;
     yield* Effect.forEach(
       cwds,
       (cwd) =>
         Effect.gen(function* () {
           const branch = yield* git.readNonDefaultBranch(cwd);
           if (branch === null) return;
-          // A worktree thread's repositories follow its branch; skip checkouts switched elsewhere.
-          if (thread.worktreePath !== null && branch !== thread.branch) return;
+          // A worktree thread's repositories follow its live branch; skip checkouts switched elsewhere.
+          if (expectedBranch !== null && branch !== expectedBranch) return;
           const detected = yield* git.branchPullRequest(
             { cwd, branch },
             { refresh, confirmTerminal: false },
