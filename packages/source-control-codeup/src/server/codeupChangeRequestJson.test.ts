@@ -43,6 +43,13 @@ describe("codeupChangeRequestJson", () => {
     expect(mapChangeRequestState("MERGED")).toBe("merged");
   });
 
+  it("treats lowercase and query-filter states as merged or closed", () => {
+    expect(mapChangeRequestState("merged")).toBe("merged");
+    expect(mapChangeRequestState("closed")).toBe("closed");
+    expect(mapChangeRequestState("  Merged  ")).toBe("merged");
+    expect(mapChangeRequestState("opened")).toBe("open");
+  });
+
   it("prefers real merge and close times, then falls back to updatedAt", () => {
     expect(
       changeRequestTerminalTimes({

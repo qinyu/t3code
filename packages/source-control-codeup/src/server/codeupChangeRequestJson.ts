@@ -487,8 +487,10 @@ export function changeRequestStatus(
 }
 
 export function mapChangeRequestState(status: string): PullRequestState {
-  if (status === "MERGED") return "merged";
-  if (status === "CLOSED") return "closed";
+  const normalized = status.trim().toUpperCase();
+  // List filter query uses opened/merged/closed; list/detail payloads use UNDER_* / MERGED / CLOSED.
+  if (normalized === "MERGED") return "merged";
+  if (normalized === "CLOSED") return "closed";
   return "open";
 }
 
