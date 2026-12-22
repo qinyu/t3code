@@ -525,7 +525,11 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             gitManager: {
               readNonDefaultBranch: (cwd) =>
                 Effect.succeed(
-                  cwd.endsWith("/api") ? "feature/api" : branch === null ? null : "other",
+                  cwd === checkouts || cwd.endsWith("/api")
+                    ? "feature/api"
+                    : branch === null
+                      ? null
+                      : "other",
                 ),
               branchPullRequest: (input) =>
                 Queue.offer(lookedUp, undefined).pipe(
