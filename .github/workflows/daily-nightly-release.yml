@@ -59,8 +59,8 @@ jobs:
           git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
           git fetch --no-tags --filter=blob:none origin "$build_ref"
           build_sha="$(git rev-parse FETCH_HEAD)"
-          git fetch --no-tags --filter=blob:none upstream 'refs/tags/v*-nightly.*:refs/tags/v*-nightly.*'
-          upstream_tag="$(git tag --merged "$build_sha" --list 'v*-nightly.*' --sort=-v:refname \
+          git fetch --no-tags --filter=blob:none upstream '+refs/tags/*:refs/upstream-tags/*'
+          upstream_tag="$(git for-each-ref --merged "$build_sha" --sort=-v:refname --format='%(refname:strip=2)' refs/upstream-tags/ \
             | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]+\.[0-9]+$' \
             | head -n 1 || true)"
           if [ -z "$upstream_tag" ]; then
