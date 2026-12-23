@@ -441,7 +441,7 @@ export function ThreadDetailsPrRow({
                 </div>
                 <div className="flex min-w-0 items-center gap-2">
                   <GitBranchIcon className="size-3 shrink-0 stroke-muted-foreground" />
-                  <div className="min-w-0 truncate text-foreground/75">
+                  <div dir="ltr" className="min-w-0 truncate text-foreground/75">
                     {detail.baseBranch} ← {detail.headBranch}
                   </div>
                 </div>
@@ -624,8 +624,8 @@ export function ThreadDetailsPrRow({
       </SharedTooltipTrigger>
     ) : null;
 
-  const showChecks = detail !== null && checksRollup !== null && !conflicting && !detail.isDraft;
-  const openRow = (text: string, part: "row" | "primary" | "heading") => (
+  // The title row wraps to two lines; a conventional-commit prefix eats most of one line.
+  const openRow = (text: string, part: "row" | "primary", wrap = false) => (
     <SharedTooltipTrigger
       {...rowTooltip}
       render={
@@ -633,8 +633,7 @@ export function ThreadDetailsPrRow({
           type="button"
           variant="ghost"
           size="sm"
-          part={part}
-          className={part === "heading" && !showChecks ? "min-h-8" : undefined}
+          part={wrap ? "title" : part}
           aria-label={openAriaLabel}
           onPointerEnter={preloadPullRequestDetailPanel}
           onFocus={preloadPullRequestDetailPanel}
@@ -644,101 +643,111 @@ export function ThreadDetailsPrRow({
       }
     >
       {icon}
-      {part === "heading" ? (
-        <span className="flex min-w-0 items-center gap-1">
-          <span className="shrink-0 tabular-nums">#{number}</span>
-          <span className="truncate" dir={textDirection(text)}>
-            {text}
-          </span>
-        </span>
-      ) : (
-        <span className={cn("min-w-0 flex-1 truncate text-left", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
-          {text}
-        </span>
-      )}
+      <span
+        className={cn(
+          "min-w-0 flex-1 text-left",
+          wrap
+            ? "line-clamp-2 wrap-anywhere whitespace-normal leading-4.5"
+            : cn("truncate", THREAD_DETAILS_PANEL_LABEL_CLASS),
+        )}
+        dir={wrap ? textDirection(text) : undefined}
+      >
+        {text}
+      </span>
     </SharedTooltipTrigger>
   );
+
+  const showChecks = detail !== null && checksRollup !== null && !conflicting && !detail.isDraft;
 
   return (
     <>
       {detail !== null && (showChecks || trailingAction !== null || watching || codeup) ? (
-        <div className="flex min-h-9 min-w-0 flex-wrap items-center justify-end gap-x-2 pe-1">
-          <div className="flex min-w-0 grow basis-36 flex-col">
-            {openRow(detail.title, "heading")}
+        <div className="pb-1.5">
+          {openRow(detail.title, "row", true)}
+          <div className="flex h-5 min-w-0 items-center gap-0.5 ps-9 pe-2.5 text-xs text-muted-foreground pointer-coarse:h-8">
+            <span aria-hidden className="me-1 shrink-0 tabular-nums">
+              #{number}
+            </span>
             {showChecks && checksRollup !== null ? (
               <PullRequestChecksPopover
                 checksState={checksRollup}
                 checks={detail.checks}
-                variant="summary"
-                render={<ThreadDetailsControl part="checks" />}
+                variant="count"
+                render={
+                  <ThreadDetailsControl
+                    part="checks"
+                    tone={checksRollup === "failing" ? "destructive" : "default"}
+                  />
+                }
               />
             ) : null}
+            {watchControl("icon")}
+            <span className="flex-1" />
+            {codeupApprove !== null ? (
+              <SharedTooltipTrigger
+                render={
+                  <ThreadDetailsControl
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    part="meta"
+                    tone={codeupApprove === "done" ? "success" : "default"}
+                    disabled={codeupApprove === "done" || approving || actionPending}
+                    onClick={() => setConfirmingApprove(true)}
+                  />
+                }
+                label={
+                  codeupApprove === "done" ? m(msg("Approved +1")) : gt`Approve this merge request`
+                }
+              >
+                {codeupApprove === "done" ? (
+                  <>
+                    <CheckIcon aria-hidden className="size-3.5 text-success" />
+                    +1
+                  </>
+                ) : approving ? (
+                  gt`Approving...`
+                ) : (
+                  "+1"
+                )}
+              </SharedTooltipTrigger>
+            ) : null}
+            {codeupBlockLabel !== null && rowAction !== "merge" && pendingAction !== "merge" ? (
+              <SharedTooltipTrigger
+                render={
+                  <ThreadDetailsControl
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    part="meta"
+                    disabled
+                  />
+                }
+                label={codeupBlockLabel}
+              >
+                {codeupBlockLabel}
+              </SharedTooltipTrigger>
+            ) : null}
+            {trailingAction ? (
+              <SharedTooltipTrigger
+                render={
+                  <ThreadDetailsControl
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    part="meta"
+                    tone={trailingAction.destructive ? "destructive" : "primary"}
+                    disabled={actionPending || handoff !== null}
+                    onClick={trailingAction.onClick}
+                  />
+                }
+                label={trailingAction.tooltip}
+              >
+                {trailingAction.pending ? trailingAction.pendingLabel : trailingAction.label}
+                {trailingAction.suffix}
+              </SharedTooltipTrigger>
+            ) : null}
           </div>
-          {watchControl("icon")}
-          {codeupApprove !== null ? (
-            <SharedTooltipTrigger
-              render={
-                <ThreadDetailsControl
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  part="meta"
-                  tone={codeupApprove === "done" ? "success" : "default"}
-                  disabled={codeupApprove === "done" || approving || actionPending}
-                  onClick={() => setConfirmingApprove(true)}
-                />
-              }
-              label={
-                codeupApprove === "done" ? m(msg("Approved +1")) : gt`Approve this merge request`
-              }
-            >
-              {codeupApprove === "done" ? (
-                <>
-                  <CheckIcon aria-hidden className="size-3.5 text-success" />
-                  +1
-                </>
-              ) : approving ? (
-                gt`Approving...`
-              ) : (
-                "+1"
-              )}
-            </SharedTooltipTrigger>
-          ) : null}
-          {codeupBlockLabel !== null && rowAction !== "merge" && pendingAction !== "merge" ? (
-            <SharedTooltipTrigger
-              render={
-                <ThreadDetailsControl
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  part="meta"
-                  disabled
-                />
-              }
-              label={codeupBlockLabel}
-            >
-              {codeupBlockLabel}
-            </SharedTooltipTrigger>
-          ) : null}
-          {trailingAction ? (
-            <SharedTooltipTrigger
-              render={
-                <ThreadDetailsControl
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  part="meta"
-                  tone={trailingAction.destructive ? "destructive" : "primary"}
-                  disabled={actionPending || handoff !== null}
-                  onClick={trailingAction.onClick}
-                />
-              }
-              label={trailingAction.tooltip}
-            >
-              {trailingAction.pending ? trailingAction.pendingLabel : trailingAction.label}
-              {trailingAction.suffix}
-            </SharedTooltipTrigger>
-          ) : null}
         </div>
       ) : watching ? (
         <div className={THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS}>
