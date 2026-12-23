@@ -1,20 +1,20 @@
 name: Daily Nightly Release (Unofficial Codeup)
 
-# Syncs the latest published upstream nightly tag from pingdotgg/t3code,
-# cherry-picks the fork patches (Codeup + same-URL preview tab reuse +
-# unsigned fork in-app updater), builds unsigned macOS arm64 DMG and
-# Windows x64 NSIS installers on standard free runners, and publishes them
-# as a GitHub pre-release.
+# Builds the fork's own ref (main on schedule, or a manually chosen ref),
+# derives the latest upstream nightly tag contained in that commit, builds
+# unsigned macOS arm64 DMG and Windows x64 NSIS installers on standard
+# GitHub-hosted runners, and publishes them as a *-codeup pre-release only
+# when both platform builds succeed.
 
 on:
   schedule:
     - cron: "15 1 * * *"
   workflow_dispatch:
     inputs:
-      upstream_tag:
-        description: Upstream nightly tag (leave blank for latest v*-nightly.*)
+      ref:
+        description: Fork ref to build (branch, tag, or commit SHA; defaults to main)
         required: false
-        default: ""
+        default: "main"
         type: string
       skip_if_exists:
         description: Skip build if the corresponding fork pre-release already exists
@@ -31,35 +31,40 @@ concurrency:
 
 env:
   UPSTREAM_REPO: pingdotgg/t3code
-  PATCH_BRANCHES: cursor/group-codeup-6533-b53f cursor/group-preview-6533-b53f cursor/group-desktop-codeup-6533-b53f
-  PATCH_COMMITS: b0a9172c456ade244342011f4106fd3cadf60e3b 87e4e5683df43427ad727f4b9b15090367e599a8 85a39ea5127c1c9f5b4a9ff7c793a60982257370 51ad7bbdfe8ff6254239c5afc659d08b60831ddc
 
 jobs:
   check:
-    name: Resolve upstream nightly tag
+    name: Resolve build ref and upstream nightly tag
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
+      build_ref: ${{ steps.resolve.outputs.build_ref }}
+      build_sha: ${{ steps.resolve.outputs.build_sha }}
       upstream_tag: ${{ steps.resolve.outputs.upstream_tag }}
       fork_tag: ${{ steps.resolve.outputs.fork_tag }}
       should_build: ${{ steps.resolve.outputs.should_build }}
     steps:
-      - name: Resolve tag and check existing release
+      - name: Resolve ref, upstream nightly tag, and existing release
         id: resolve
         env:
           GH_TOKEN: ${{ github.token }}
-          INPUT_TAG: ${{ inputs.upstream_tag }}
+          INPUT_REF: ${{ inputs.ref }}
           SKIP_IF_EXISTS: ${{ inputs.skip_if_exists }}
+          GIT_TERMINAL_PROMPT: "0"
         run: |
           set -euo pipefail
-          if [ -n "$INPUT_TAG" ]; then
-            upstream_tag="$INPUT_TAG"
-          else
-            upstream_tag="$(gh api "repos/${UPSTREAM_REPO}/releases?per_page=20" \
-              --jq '[.[] | select(.tag_name | test("-nightly\\."))][0].tag_name // empty')"
-          fi
+          build_ref="${INPUT_REF:-main}"
+          git init .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
+          git fetch --no-tags --filter=blob:none origin "$build_ref"
+          build_sha="$(git rev-parse FETCH_HEAD)"
+          git fetch --no-tags --filter=blob:none upstream 'refs/tags/v*-nightly.*:refs/tags/v*-nightly.*'
+          upstream_tag="$(git tag --merged "$build_sha" --list 'v*-nightly.*' --sort=-v:refname \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]+\.[0-9]+$' \
+            | head -n 1 || true)"
           if [ -z "$upstream_tag" ]; then
-            echo "::error::Could not resolve an upstream nightly tag."
+            echo "::error::Could not find any upstream nightly tag contained in ${build_ref} (${build_sha})."
             exit 1
           fi
           fork_tag="${upstream_tag}-codeup"
@@ -70,11 +75,13 @@ jobs:
             should_build="false"
           fi
           {
+            echo "build_ref=${build_ref}"
+            echo "build_sha=${build_sha}"
             echo "upstream_tag=${upstream_tag}"
             echo "fork_tag=${fork_tag}"
             echo "should_build=${should_build}"
           } >> "$GITHUB_OUTPUT"
-          echo "Resolved upstream=${upstream_tag} fork=${fork_tag} build=${should_build}"
+          echo "Resolved ref=${build_ref} sha=${build_sha} upstream=${upstream_tag} fork=${fork_tag} build=${should_build}"
 
   build-mac-arm64:
     name: Build unsigned macOS arm64 DMG
@@ -85,37 +92,19 @@ jobs:
     steps:
       # Avoid actions/checkout: orphaned gitlinks under /.repos/ fail submodule
       # credential cleanup even with submodules disabled.
-      - name: Checkout upstream nightly tag and apply fork patches
+      - name: Checkout fork ref
         shell: bash
         env:
-          UPSTREAM_TAG: ${{ needs.check.outputs.upstream_tag }}
+          BUILD_SHA: ${{ needs.check.outputs.build_sha }}
           GIT_TERMINAL_PROMPT: "0"
         run: |
           set -euo pipefail
           git init .
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
-          git fetch --no-tags --depth=1 upstream "refs/tags/${UPSTREAM_TAG}:refs/tags/${UPSTREAM_TAG}"
+          git fetch --no-tags --depth=1 origin "$BUILD_SHA"
           git sparse-checkout set --no-cone '/*' '!/.repos/'
-          git checkout -b build-nightly "refs/tags/${UPSTREAM_TAG}"
-          for branch in $PATCH_BRANCHES; do
-            git fetch --no-tags --depth=30 origin "refs/heads/${branch}:refs/remotes/origin/${branch}"
-          done
-          for sha in $PATCH_COMMITS; do
-            # GitHub rejects abbreviated SHAs. Depth 2 keeps the parent so cherry-pick can diff.
-            if [ "${#sha}" -eq 40 ]; then
-              git fetch --no-tags --depth=2 origin "$sha"
-            fi
-            echo "Applying patch commit ${sha}..."
-            if ! git cherry-pick -x "$sha"; then
-              git cherry-pick --abort || true
-              echo "::error::Cherry-pick conflict on ${sha} against ${UPSTREAM_TAG}. Aborting."
-              exit 1
-            fi
-          done
-          git log -n 10 --oneline
+          git checkout --detach FETCH_HEAD
+          git log -n 5 --oneline
 
       - name: Setup CI dependencies
         uses: ./.github/actions/setup-ci-deps
@@ -134,7 +123,7 @@ jobs:
           export T3CODE_DESKTOP_VERSION="${desktop_version%%-nightly.*}"
           vp run dist:desktop:dmg:arm64
 
-      - name: Upload macOS arm64 DMG artifact
+      - name: Stage macOS arm64 artifacts
         shell: bash
         run: |
           set -euo pipefail
@@ -151,6 +140,7 @@ jobs:
           cp "${dmgs[@]}" "${zips[@]}" release/latest-mac.yml upload/
           if [ "${#blockmaps[@]}" -gt 0 ]; then cp "${blockmaps[@]}" upload/; fi
           ls -l upload
+
       - name: Upload macOS arm64 artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -166,39 +156,21 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
-      - name: Checkout upstream nightly tag and apply fork patches
+      - name: Checkout fork ref
         shell: bash
         env:
-          UPSTREAM_TAG: ${{ needs.check.outputs.upstream_tag }}
+          BUILD_SHA: ${{ needs.check.outputs.build_sha }}
           GIT_TERMINAL_PROMPT: "0"
         run: |
           set -euo pipefail
           git init .
           git config core.longpaths true
           git config core.autocrlf false
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
           git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
-          git fetch --no-tags --depth=1 upstream "refs/tags/${UPSTREAM_TAG}:refs/tags/${UPSTREAM_TAG}"
+          git fetch --no-tags --depth=1 origin "$BUILD_SHA"
           git sparse-checkout set --no-cone '/*' '!/.repos/'
-          git checkout -b build-nightly "refs/tags/${UPSTREAM_TAG}"
-          for branch in $PATCH_BRANCHES; do
-            git fetch --no-tags --depth=30 origin "refs/heads/${branch}:refs/remotes/origin/${branch}"
-          done
-          for sha in $PATCH_COMMITS; do
-            # GitHub rejects abbreviated SHAs. Depth 2 keeps the parent so cherry-pick can diff.
-            if [ "${#sha}" -eq 40 ]; then
-              git fetch --no-tags --depth=2 origin "$sha"
-            fi
-            echo "Applying patch commit ${sha}..."
-            if ! git cherry-pick -x "$sha"; then
-              git cherry-pick --abort || true
-              echo "::error::Cherry-pick conflict on ${sha} against ${UPSTREAM_TAG}. Aborting."
-              exit 1
-            fi
-          done
-          git log -n 10 --oneline
+          git checkout --detach FETCH_HEAD
+          git log -n 5 --oneline
 
       - name: Setup CI dependencies
         uses: ./.github/actions/setup-ci-deps
@@ -233,6 +205,7 @@ jobs:
           cp "${exes[@]}" release/latest.yml upload/
           if [ "${#blockmaps[@]}" -gt 0 ]; then cp "${blockmaps[@]}" upload/; fi
           ls -l upload
+
       - name: Upload Windows x64 NSIS artifact
         uses: actions/upload-artifact@v4
         with:
@@ -245,21 +218,19 @@ jobs:
     name: Publish pre-release
     needs: [check, build-mac-arm64, build-win-x64]
     if: >-
-      !cancelled() &&
       needs.check.outputs.should_build == 'true' &&
-      (needs.build-mac-arm64.result == 'success' || needs.build-win-x64.result == 'success')
+      needs.build-mac-arm64.result == 'success' &&
+      needs.build-win-x64.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Download macOS arm64 artifact
-        if: needs.build-mac-arm64.result == 'success'
         uses: actions/download-artifact@v4
         with:
           name: t3code-mac-arm64
           path: dist
 
       - name: Download Windows x64 artifact
-        if: needs.build-win-x64.result == 'success'
         uses: actions/download-artifact@v4
         with:
           name: t3code-win-x64
@@ -268,6 +239,8 @@ jobs:
       - name: Prepare checksums and publish pre-release
         env:
           GH_TOKEN: ${{ github.token }}
+          BUILD_REF: ${{ needs.check.outputs.build_ref }}
+          BUILD_SHA: ${{ needs.check.outputs.build_sha }}
           UPSTREAM_TAG: ${{ needs.check.outputs.upstream_tag }}
           FORK_TAG: ${{ needs.check.outputs.fork_tag }}
           MAC_RESULT: ${{ needs.build-mac-arm64.result }}
@@ -275,49 +248,16 @@ jobs:
         run: |
           set -euo pipefail
           shopt -s nullglob
-          if [ "$MAC_RESULT" = "success" ]; then
-            dmgs=(dist/*.dmg)
-            zips=(dist/*.zip)
-            if [ "${#dmgs[@]}" -eq 0 ] || [ "${#zips[@]}" -eq 0 ] || [ ! -f dist/latest-mac.yml ]; then
-              echo "::error::Successful macOS build is missing a DMG, zip, or latest-mac.yml"
-              exit 1
-            fi
+          dmgs=(dist/*.dmg)
+          zips=(dist/*.zip)
+          exes=(dist/*x64*.exe)
+          if [ "${#dmgs[@]}" -eq 0 ] || [ "${#zips[@]}" -eq 0 ] || [ ! -f dist/latest-mac.yml ]; then
+            echo "::error::macOS build is missing a DMG, zip, or latest-mac.yml"
+            exit 1
           fi
-          if [ "$WIN_RESULT" = "success" ]; then
-            exes=(dist/*x64*.exe)
-            if [ "${#exes[@]}" -eq 0 ] || [ ! -f dist/latest.yml ]; then
-              echo "::error::Successful Windows build is missing an x64 exe or latest.yml"
-              exit 1
-            fi
-          fi
-          if gh release view "$FORK_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            retained_names="$(
-              gh release view "$FORK_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'
-            )"
-            has_retained=false
-            while IFS= read -r name; do
-              case "$name" in
-                *.dmg|*.exe|*.zip|*.blockmap|*.yml)
-                  has_retained=true
-                  break
-                  ;;
-              esac
-            done <<< "$retained_names"
-            if [ "$has_retained" = true ]; then
-              retained="$(mktemp -d)"
-              gh release download "$FORK_TAG" --repo "$GITHUB_REPOSITORY" --dir "$retained" \
-                --pattern '*.dmg' --pattern '*.exe' --pattern '*.zip' --pattern '*.blockmap' --pattern '*.yml'
-              for f in "$retained"/*; do
-                base="$(basename "$f")"
-                case "$base" in
-                  builder-debug.yml|SHA256SUMS.txt) continue ;;
-                esac
-                if [ ! -f "dist/$base" ]; then
-                  cp "$f" "dist/$base"
-                fi
-              done
-              rm -rf "$retained"
-            fi
+          if [ "${#exes[@]}" -eq 0 ] || [ ! -f dist/latest.yml ]; then
+            echo "::error::Windows build is missing an x64 exe or latest.yml"
+            exit 1
           fi
           assets=()
           for f in dist/*.dmg dist/*.exe dist/*.zip dist/*.blockmap dist/*.yml; do
@@ -342,8 +282,8 @@ jobs:
           cat > "$notes_file" <<EOF
           **Unofficial fork build** — not affiliated with or endorsed by T3 Tools, Inc.
 
+          - Fork ref: \`${BUILD_REF}\` (\`${BUILD_SHA}\`)
           - Upstream baseline tag: \`${UPSTREAM_REPO}@${UPSTREAM_TAG}\`
-          - Applied fork commits: \`${PATCH_COMMITS}\`
           - macOS arm64 DMG: **${MAC_RESULT}**
           - Windows x64 NSIS: **${WIN_RESULT}**
           - Signing: **unsigned & unnotarized** (macOS: \`T3 Code (Beta).app\`, updated in-app or via \`update-t3code-fork.sh\`; Windows: NSIS \`.exe\`).
@@ -368,7 +308,7 @@ jobs:
           else
             gh release create "$FORK_TAG" "${assets[@]}" dist/SHA256SUMS.txt \
               --repo "$GITHUB_REPOSITORY" \
-              --target "$GITHUB_SHA" \
+              --target "$BUILD_SHA" \
               --prerelease \
               --title "T3 Code Unofficial (Codeup) ${UPSTREAM_TAG}" \
               --notes-file "$notes_file"
