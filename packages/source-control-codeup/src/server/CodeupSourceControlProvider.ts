@@ -227,7 +227,7 @@ export const make = Effect.gen(function* () {
         const limit = input.limit ?? 20;
         const stateQuery =
           input.state === "open" ? "opened" : input.state === "all" ? undefined : input.state;
-        const matched: Array<(typeof CodeupChangeRequestDetail.Type)> = [];
+        const matched: Array<typeof CodeupChangeRequestDetail.Type> = [];
         // Codeup cannot filter by sourceBranch server-side; page until the branch match is found
         // or the listing ends so busy repos still surface the open MR for the current branch.
         let page = 1;

@@ -1,11 +1,7 @@
 {
   "a412efdadf33bfca": "이 모델은 오디오를 지원합니다. 음성 설정에서 원본 오디오를 켤 수 있습니다.",
   "a33a2febe98283b9": [["repository"], " ", ["tag"]],
-  "7af1b49bc6b7d7d8": [
-    "Unofficial Codeup build. Updates come from ",
-    ["repository"],
-    " *-codeup prereleases."
-  ],
+  "7af1b49bc6b7d7d8": ["Unofficial Codeup build. Updates come from ", ["repository"], " *-codeup prereleases."],
   "86e2b95d33827ca8": "음성 설정",
   "fb3692e31c480e22": "오디오 녹음",
   "e5b62c3f63ffccc9": "모델이 오디오를 지원하면 텍스트로 변환하지 않고 녹음 파일을 첨부합니다.",
@@ -3168,9 +3164,9 @@
   "da7dbb06eb0521bc": "최신 상태",
   "1d45e88138b4a837": "업데이트를 다운로드할 준비가 되었습니다",
   "f44a122983fb1952": "업데이트를 설치할 준비가 되었습니다",
-  "e047ef8a4e36d18f": ["Install update ",["version"]," and restart T3 Code (Codeup)?\n\nCurrent version: ",["current"],"\n\nAny running tasks will be interrupted. Make sure you're ready before continuing."],
-  "9645598c2ef631a0": ["Install update and restart T3 Code (Codeup)?\n\nCurrent version: ",["current"],"\n\nAny running tasks will be interrupted. Make sure you're ready before continuing."],
-  "3ac5c5f3a546423a": ["업데이트 ",["version"],"을(를) 설치하고 T3 Code를 다시 시작할까요?\n\n실행 중인 작업은 모두 중단됩니다. 계속하기 전에 준비가 되었는지 확인하세요."],
+  "e047ef8a4e36d18f": ["Install update ", ["version"], " and restart T3 Code (Codeup)?\n\nCurrent version: ", ["current"], "\n\nAny running tasks will be interrupted. Make sure you're ready before continuing."],
+  "9645598c2ef631a0": ["Install update and restart T3 Code (Codeup)?\n\nCurrent version: ", ["current"], "\n\nAny running tasks will be interrupted. Make sure you're ready before continuing."],
+  "3ac5c5f3a546423a": ["업데이트 ", ["version"], "을(를) 설치하고 T3 Code를 다시 시작할까요?\n\n실행 중인 작업은 모두 중단됩니다. 계속하기 전에 준비가 되었는지 확인하세요."],
   "3675d866837f3ca0": "업데이트를 설치하고 T3 Code를 다시 시작할까요?\n\n실행 중인 작업은 모두 중단됩니다. 계속하기 전에 준비가 되었는지 확인하세요.",
   "592fa6b64e637926": "이 빌드에서는 자동 업데이트를 사용할 수 없습니다.",
   "21f3082feec7a4a3": "업데이트를 사용할 수 없음",

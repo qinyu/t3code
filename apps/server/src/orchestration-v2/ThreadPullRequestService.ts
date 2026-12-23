@@ -194,9 +194,9 @@ export const make = Effect.gen(function* () {
     const worktreeBranch =
       thread.worktreePath === null
         ? thread.branch
-        : yield* git.readNonDefaultBranch(thread.worktreePath).pipe(
-            Effect.orElseSucceed(() => thread.branch),
-          );
+        : yield* git
+            .readNonDefaultBranch(thread.worktreePath)
+            .pipe(Effect.orElseSucceed(() => thread.branch));
     const expectedBranch = worktreeBranch ?? thread.branch;
     yield* Effect.forEach(
       cwds,
