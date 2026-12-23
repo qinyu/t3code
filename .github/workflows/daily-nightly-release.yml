@@ -21,6 +21,11 @@ on:
         required: false
         default: true
         type: boolean
+      include_windows:
+        description: Also build and publish Windows x64 NSIS installer
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -152,7 +157,9 @@ jobs:
   build-win-x64:
     name: Build unsigned Windows x64 NSIS
     needs: check
-    if: needs.check.outputs.should_build == 'true'
+    if: >-
+      needs.check.outputs.should_build == 'true' &&
+      (github.event_name == 'schedule' || inputs.include_windows == true)
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -218,9 +225,10 @@ jobs:
     name: Publish pre-release
     needs: [check, build-mac-arm64, build-win-x64]
     if: >-
+      !cancelled() &&
       needs.check.outputs.should_build == 'true' &&
       needs.build-mac-arm64.result == 'success' &&
-      needs.build-win-x64.result == 'success'
+      (needs.build-win-x64.result == 'success' || needs.build-win-x64.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -231,6 +239,7 @@ jobs:
           path: dist
 
       - name: Download Windows x64 artifact
+        if: needs.build-win-x64.result == 'success'
         uses: actions/download-artifact@v4
         with:
           name: t3code-win-x64
@@ -250,14 +259,16 @@ jobs:
           shopt -s nullglob
           dmgs=(dist/*.dmg)
           zips=(dist/*.zip)
-          exes=(dist/*x64*.exe)
           if [ "${#dmgs[@]}" -eq 0 ] || [ "${#zips[@]}" -eq 0 ] || [ ! -f dist/latest-mac.yml ]; then
             echo "::error::macOS build is missing a DMG, zip, or latest-mac.yml"
             exit 1
           fi
-          if [ "${#exes[@]}" -eq 0 ] || [ ! -f dist/latest.yml ]; then
-            echo "::error::Windows build is missing an x64 exe or latest.yml"
-            exit 1
+          if [ "$WIN_RESULT" = "success" ]; then
+            exes=(dist/*x64*.exe)
+            if [ "${#exes[@]}" -eq 0 ] || [ ! -f dist/latest.yml ]; then
+              echo "::error::Windows build is missing an x64 exe or latest.yml"
+              exit 1
+            fi
           fi
           assets=()
           for f in dist/*.dmg dist/*.exe dist/*.zip dist/*.blockmap dist/*.yml; do
