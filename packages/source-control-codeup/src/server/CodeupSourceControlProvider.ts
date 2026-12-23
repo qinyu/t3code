@@ -224,38 +224,54 @@ export const make = Effect.gen(function* () {
         const repository = yield* readRepository("listChangeRequests", input.cwd, target);
         const projectId = repositoryNumericId(repository);
         const branch = SourceControlProvider.sourceBranch(input);
-        const list = yield* readJson(
-          "listChangeRequests",
-          input.cwd,
-          {
-            host: target.host,
-            path: codeupApiPath({
-              organizationId: resolveCodeupOrganizationId({
-                host: target.host,
-                configuredOrganizationId: credential.organizationId,
-                repository: target.repository,
+        const limit = input.limit ?? 20;
+        const stateQuery =
+          input.state === "open" ? "opened" : input.state === "all" ? undefined : input.state;
+        const matched: Array<typeof CodeupChangeRequestDetail.Type> = [];
+        // Codeup cannot filter by sourceBranch server-side; page until the branch match is found
+        // or the listing ends so busy repos still surface the open MR for the current branch.
+        let page = 1;
+        for (;;) {
+          const list = yield* readJson(
+            "listChangeRequests",
+            input.cwd,
+            {
+              host: target.host,
+              path: codeupApiPath({
+                organizationId: resolveCodeupOrganizationId({
+                  host: target.host,
+                  configuredOrganizationId: credential.organizationId,
+                  repository: target.repository,
+                }),
+                suffix: "/changeRequests",
               }),
-              suffix: "/changeRequests",
-            }),
-            query: {
-              ...(projectId === null ? {} : { projectIds: projectId }),
-              state:
-                input.state === "open" ? "opened" : input.state === "all" ? undefined : input.state,
-              perPage: input.limit ?? 20,
-              page: 1,
+              query: {
+                ...(projectId === null ? {} : { projectIds: projectId }),
+                state: stateQuery,
+                perPage: Math.max(limit, 20),
+                page,
+              },
             },
-          },
-          CodeupChangeRequestList,
-        );
-        const rows = listRows(list)
-          .filter((row) => changeRequestSourceBranch(row) === branch)
-          .filter((row) =>
-            input.state === "all"
-              ? true
-              : mapChangeRequestState(changeRequestStatus(row)) === input.state,
-          )
-          .slice(0, input.limit ?? 20);
-        return yield* Effect.forEach(rows, (row) =>
+            CodeupChangeRequestList,
+          );
+          const rows = listRows(list);
+          for (const row of rows) {
+            if (changeRequestSourceBranch(row) !== branch) continue;
+            if (
+              input.state !== "all" &&
+              mapChangeRequestState(changeRequestStatus(row)) !== input.state
+            ) {
+              continue;
+            }
+            matched.push(row);
+            if (matched.length >= limit) break;
+          }
+          if (matched.length >= limit) break;
+          if (rows.length === 0) break;
+          page += 1;
+          if (page > 10) break;
+        }
+        return yield* Effect.forEach(matched, (row) =>
           readUpdatedAt("listChangeRequests", input.cwd, row).pipe(
             Effect.map((updatedAt) =>
               toChangeRequest(target.host, target.repository, row, updatedAt),
