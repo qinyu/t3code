@@ -8,7 +8,7 @@ import {
   type PullRequestReviewDecision,
   type PullRequestReviewThread,
   type PullRequestState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import * as Schema from "effect/Schema";
 
 const text = Schema.optional(Schema.NullOr(Schema.String));

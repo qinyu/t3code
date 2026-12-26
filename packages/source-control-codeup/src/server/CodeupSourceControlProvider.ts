@@ -3,7 +3,7 @@ import {
   type ChangeRequest,
   type SourceControlProviderAuth,
   type SourceControlRepositoryCloneUrls,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sourceControl";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
