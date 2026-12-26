@@ -1,7 +1,7 @@
 import {
   type PullRequestCapabilities,
   type PullRequestViewerPermissions,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { parseDiffFileRevisions } from "@t3tools/source-control-core/server/diffFileRevisions";
