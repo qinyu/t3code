@@ -30,6 +30,13 @@ export class DesktopUpdatePolicy extends Context.Service<DesktopUpdatePolicy, Up
 ) {}
 
 export const unmanagedUpdatePolicy: UpdatePolicy = {
+  mode: "auto",
+  feedUrl: undefined,
+  allowNightly: true,
+  message: null,
+};
+
+export const pinnedLocalUpdatePolicy: UpdatePolicy = {
   mode: "off",
   feedUrl: undefined,
   allowNightly: false,
@@ -39,7 +46,7 @@ export const unmanagedUpdatePolicy: UpdatePolicy = {
 
 function resolveUpdatePolicy(document: ManagedPolicyDocument | undefined): UpdatePolicy {
   const updates = document?.limits?.updates;
-  if (document === undefined || updates === undefined) return unmanagedUpdatePolicy;
+  if (document === undefined || updates === undefined) return pinnedLocalUpdatePolicy;
   return {
     mode: updates.mode,
     feedUrl: updates.feedUrl,
