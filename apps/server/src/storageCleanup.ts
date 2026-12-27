@@ -2,6 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 import {
   CheckpointScopeId,
+  CommandId,
   trimAsciiWhitespace,
   type ProjectId,
   type ThreadId,
@@ -3386,6 +3387,88 @@ const make = Effect.gen(function* () {
               files: removed.files > 0 ? removed.files : null,
             });
             yield* Effect.logWarning("storage file cleanup failed", { kind: category.kind, error });
+          }),
+        ),
+      );
+    }
+    const cleanArchivedThreads = Effect.fn("StorageCleanup.cleanArchivedThreads")(function* (
+      days: number,
+      nowMs: number,
+      reportEntries: StorageCleanupReportEntry[],
+    ) {
+      const cutoffMs = nowMs - days * DAY_MS;
+      const snapshot = yield* projections.getShellSnapshot().pipe(NodeSqliteClient.readOnly);
+      for (const thread of snapshot.archivedThreads) {
+        if (
+          thread.archivedAt === null ||
+          thread.deletedAt !== null ||
+          thread.pinnedAt != null ||
+          thread.activeRunId !== null
+        ) {
+          continue;
+        }
+        if (DateTime.toEpochMillis(thread.archivedAt) > cutoffMs) continue;
+        const currentDays = (yield* settingsService.getSettings).storageCleanup
+          .archivedThreadsAfterDays;
+        if (currentDays !== days) break;
+        yield* engine
+          .dispatch({
+            type: "thread.delete",
+            commandId: CommandId.make(`server:cleanup-archived:${thread.id}:${Math.floor(nowMs)}`),
+            threadId: thread.id,
+          })
+          .pipe(
+            Effect.map(() =>
+              reportEntries.push({
+                kind: "archived-threads",
+                outcome: "removed",
+                reason: `Deleted archived thread older than ${days} ${days === 1 ? "day" : "days"}`,
+                path: null,
+                projectPath: null,
+                threadId: thread.id,
+                threadTitle: thread.title,
+                bytes: null,
+                files: null,
+              }),
+            ),
+            Effect.catch((error) =>
+              Effect.gen(function* () {
+                reportEntries.push({
+                  kind: "archived-threads",
+                  outcome: "failed",
+                  reason: cleanupFailureReason(error),
+                  path: null,
+                  projectPath: null,
+                  threadId: thread.id,
+                  threadTitle: thread.title,
+                  bytes: null,
+                  files: null,
+                });
+                yield* Effect.logWarning("archived thread cleanup failed", {
+                  threadId: thread.id,
+                  error,
+                });
+              }),
+            ),
+          );
+      }
+    });
+    if (settings.archivedThreadsAfterDays !== null) {
+      yield* cleanArchivedThreads(settings.archivedThreadsAfterDays, now, entries).pipe(
+        Effect.catch((error) =>
+          Effect.gen(function* () {
+            entries.push({
+              kind: "archived-threads",
+              outcome: "failed",
+              reason: cleanupFailureReason(error),
+              path: null,
+              projectPath: null,
+              threadId: null,
+              threadTitle: null,
+              bytes: null,
+              files: null,
+            });
+            yield* Effect.logWarning("archived thread cleanup failed", { error });
           }),
         ),
       );

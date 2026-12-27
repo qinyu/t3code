@@ -535,6 +535,7 @@ function CleanupSection() {
     return (
       settings.storageCleanup.browserArtifactsAfterDays !== null ||
       settings.storageCleanup.logsAfterDays !== null ||
+      settings.storageCleanup.archivedThreadsAfterDays !== null ||
       enabled(resolveWorktreeCleanup(settings, null)) ||
       Object.values(settings.projectSettingsOverrides).some(
         (override) =>
@@ -975,14 +976,29 @@ export function StorageCleanupSections() {
     targets.some(
       (target) => target.settings.storageCleanup.logsAfterDays !== settings.logsAfterDays,
     );
+  const archivedThreadsMixed =
+    targets.length > 1 &&
+    targets.some(
+      (target) =>
+        target.settings.storageCleanup.archivedThreadsAfterDays !==
+        settings.archivedThreadsAfterDays,
+    );
   const settledArtifactsStatus = useDebouncedValue(`${targetIdsKey}:${artifactsMixed}`, 300);
   const settledLogsStatus = useDebouncedValue(`${targetIdsKey}:${logsMixed}`, 300);
+  const settledArchivedThreadsStatus = useDebouncedValue(
+    `${targetIdsKey}:${archivedThreadsMixed}`,
+    300,
+  );
   const artifactsStatus =
     targets.length > 1 && settledArtifactsStatus === `${targetIdsKey}:true`
       ? gt`Mixed across selected machines`
       : undefined;
   const logsStatus =
     targets.length > 1 && settledLogsStatus === `${targetIdsKey}:true`
+      ? gt`Mixed across selected machines`
+      : undefined;
+  const archivedThreadsStatus =
+    targets.length > 1 && settledArchivedThreadsStatus === `${targetIdsKey}:true`
       ? gt`Mixed across selected machines`
       : undefined;
   if (scope.kind === "project" || scope.kind === "checkout") return null;
@@ -1041,6 +1057,24 @@ export function StorageCleanupSections() {
                 label={gt`Delete old rotated logs`}
                 value={settings.logsAfterDays}
                 onChange={(logsAfterDays, onFailed) => update({ logsAfterDays }, { onFailed })}
+              />
+            }
+          />
+        </AnimatedHeight>
+        <AnimatedHeight>
+          <SettingsRow
+            title={gt`Delete old archived threads`}
+            status={archivedThreadsStatus}
+            managedPaths={["storageCleanup.archivedThreadsAfterDays"]}
+            description={gt`Delete archived threads after this many days. Pinned and active threads are kept.`}
+            serverScoped
+            control={
+              <RetentionControl
+                label={gt`Delete old archived threads`}
+                value={settings.archivedThreadsAfterDays}
+                onChange={(archivedThreadsAfterDays, onFailed) =>
+                  update({ archivedThreadsAfterDays }, { onFailed })
+                }
               />
             }
           />
