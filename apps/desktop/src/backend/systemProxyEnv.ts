@@ -1,5 +1,7 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- scutil probe runs during primary backend env assembly without adding a spawner service dependency
 import * as NodeChildProcess from "node:child_process";
 import * as NodeNet from "node:net";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 
 const DEFAULT_NO_PROXY_ENTRIES = [
@@ -182,11 +184,12 @@ function readMacSystemProxy(): Promise<SystemProxyConfig | null> {
 
 export const resolveSystemProxyEnv = Effect.fn("desktop.backend.resolveSystemProxyEnv")(function* (
   hostEnv: Record<string, string | undefined>,
-  platform: NodeJS.Platform = process.platform,
+  platformOverride?: NodeJS.Platform,
 ): Effect.fn.Return<Record<string, string>> {
   if (hasExplicitProxyEnv(hostEnv)) {
     return buildProxyEnvPatch({ hostEnv, systemProxy: null });
   }
+  const platform = platformOverride ?? (yield* HostProcess.Platform);
   if (platform !== "darwin") return {};
   const systemProxy = yield* Effect.promise(() => readMacSystemProxy());
   if (systemProxy === null) return {};

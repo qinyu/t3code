@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { assert, describe, it } from "@effect/vitest";
 import { buildProxyEnvPatch, parseScutilProxy } from "./systemProxyEnv.ts";
 
 describe("systemProxyEnv", () => {
@@ -17,7 +17,7 @@ describe("systemProxyEnv", () => {
   HTTPSProxy : 127.0.0.1
 }
 `);
-    expect(parsed).toEqual({
+    assert.deepEqual(parsed, {
       httpProxy: "http://127.0.0.1:16780",
       httpsProxy: "http://127.0.0.1:16780",
       exceptions: ["*.local", "169.254/16"],
@@ -25,18 +25,18 @@ describe("systemProxyEnv", () => {
   });
 
   it("returns null when system proxies are disabled", () => {
-    expect(
+    assert.isNull(
       parseScutilProxy(`
 <dictionary> {
   HTTPEnable : 0
   HTTPSEnable : 0
 }
 `),
-    ).toBeNull();
+    );
   });
 
   it("preserves explicit proxy env and only fills NODE_USE_ENV_PROXY when unset", () => {
-    expect(
+    assert.deepEqual(
       buildProxyEnvPatch({
         hostEnv: { HTTP_PROXY: "http://127.0.0.1:7890" },
         systemProxy: {
@@ -45,14 +45,16 @@ describe("systemProxyEnv", () => {
           exceptions: [],
         },
       }),
-    ).toEqual({ NODE_USE_ENV_PROXY: "1" });
+      { NODE_USE_ENV_PROXY: "1" },
+    );
 
-    expect(
+    assert.deepEqual(
       buildProxyEnvPatch({
         hostEnv: { HTTP_PROXY: "http://127.0.0.1:7890", NODE_USE_ENV_PROXY: "0" },
         systemProxy: null,
       }),
-    ).toEqual({});
+      {},
+    );
   });
 
   it("builds full proxy env patch from system proxy config", () => {
@@ -64,12 +66,12 @@ describe("systemProxyEnv", () => {
         exceptions: ["*.corp.example"],
       },
     });
-    expect(patch.HTTP_PROXY).toBe("http://127.0.0.1:16780");
-    expect(patch.HTTPS_PROXY).toBe("http://127.0.0.1:16780");
-    expect(patch.ALL_PROXY).toBe("http://127.0.0.1:16780");
-    expect(patch.NODE_USE_ENV_PROXY).toBe("1");
-    expect(patch.NO_PROXY).toContain("localhost");
-    expect(patch.NO_PROXY).toContain("127.0.0.1");
-    expect(patch.NO_PROXY).toContain("*.corp.example");
+    assert.equal(patch.HTTP_PROXY, "http://127.0.0.1:16780");
+    assert.equal(patch.HTTPS_PROXY, "http://127.0.0.1:16780");
+    assert.equal(patch.ALL_PROXY, "http://127.0.0.1:16780");
+    assert.equal(patch.NODE_USE_ENV_PROXY, "1");
+    assert.include(patch.NO_PROXY, "localhost");
+    assert.include(patch.NO_PROXY, "127.0.0.1");
+    assert.include(patch.NO_PROXY, "*.corp.example");
   });
 });
