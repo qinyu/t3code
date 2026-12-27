@@ -22,7 +22,7 @@ import { APP_VERSION } from "~/branding";
 import { desktopUpdateDisplayVersion } from "~/forkAbout";
 import { environmentCatalog } from "~/connection/catalog";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { desktopUpdateStateAtom } from "~/state/desktopUpdate";
+import { desktopUpdateStateAtom, readRunningAppVersion } from "~/state/desktopUpdate";
 import { serverEnvironment } from "~/state/server";
 import { resolveVersionMismatch } from "~/versionSkew";
 import {
@@ -319,8 +319,12 @@ function formatUpdateEverythingToastDescription(text: string) {
   );
 }
 
-export function showUpdateEverythingResult(result: UpdateEverythingResult, m: M): void {
-  const view = getUpdateEverythingToastView(result, APP_VERSION, m);
+export function showUpdateEverythingResult(
+  result: UpdateEverythingResult,
+  m: M,
+  appVersion: string = APP_VERSION,
+): void {
+  const view = getUpdateEverythingToastView(result, appVersion, m);
   if (!view) return;
   toastManager.add(
     stackedThreadToast({
@@ -458,9 +462,12 @@ export function startDesktopUpdateLaunchNotice(m: M = mSource): () => void {
   const saved = takeSavedUpdateEverythingResult();
   if (saved) {
     const handedOff = saved.handedOff ?? [];
-    showUpdateEverythingResult(
-      { ...saved, restarting: handedOff.map((server) => server.label) },
-      m,
+    void readRunningAppVersion(window.desktopBridge).then((appVersion) =>
+      showUpdateEverythingResult(
+        { ...saved, restarting: handedOff.map((server) => server.label) },
+        m,
+        appVersion,
+      ),
     );
     followHandedOffServers(handedOff, saved.trackSwitch === true, m);
   }
@@ -469,16 +476,21 @@ export function startDesktopUpdateLaunchNotice(m: M = mSource): () => void {
   return appAtomRegistry.subscribe(
     desktopUpdateStateAtom,
     (result) => {
-      const notAppliedVersion =
-        AsyncResult.getOrElse(result, () => null)?.notAppliedVersion ?? null;
-      if (notAppliedVersion === null || notifiedNotAppliedVersion === notAppliedVersion) return;
+      const state = AsyncResult.getOrElse(result, () => null);
+      const notAppliedVersion = state?.notAppliedVersion ?? null;
+      if (
+        state === null ||
+        notAppliedVersion === null ||
+        notifiedNotAppliedVersion === notAppliedVersion
+      )
+        return;
       notifiedNotAppliedVersion = notAppliedVersion;
       toastManager.add(
         stackedThreadToast({
           type: "error",
           title: m(msg("Update did not apply")),
           description: m(
-            msg`T3 Code is still on ${{ current: desktopUpdateDisplayVersion(APP_VERSION) }}. Install ${{ version: desktopUpdateDisplayVersion(notAppliedVersion) }} again from the update button.`,
+            msg`T3 Code is still on ${{ current: desktopUpdateDisplayVersion(state.currentVersion) }}. Install ${{ version: desktopUpdateDisplayVersion(notAppliedVersion) }} again from the update button.`,
           ),
         }),
       );

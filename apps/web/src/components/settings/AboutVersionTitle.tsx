@@ -1,8 +1,8 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
 
-import { APP_VERSION } from "../../branding";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { useRunningAppVersion } from "../../state/desktopUpdate";
 import { InlineButton } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -11,9 +11,10 @@ export function AboutVersionTitle(props?: {
   readonly forkRelease?: { readonly repository: string; readonly tag: string } | null;
 }) {
   const forkRelease = props?.forkRelease ?? null;
-  const versionLabel = forkRelease ? `${forkRelease.repository} ${forkRelease.tag}` : APP_VERSION;
   const gt = useGT();
   const messages = useMessages();
+  const version = useRunningAppVersion();
+  const versionLabel = forkRelease ? `${forkRelease.repository} ${forkRelease.tag}` : version;
   const { copyToClipboard } = useCopyToClipboard<void>({
     target: {
       target: "version",
@@ -47,7 +48,7 @@ export function AboutVersionTitle(props?: {
               {forkRelease ? (
                 <>{gt`${{ repository: forkRelease.repository }} ${{ tag: forkRelease.tag }}`}</>
               ) : (
-                APP_VERSION
+                version
               )}
             </InlineButton>
           }
