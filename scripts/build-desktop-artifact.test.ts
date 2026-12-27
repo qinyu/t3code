@@ -417,14 +417,14 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
-  it.effect("names a fork macOS and Windows build T3 Code (Codeup)", () => {
+  it.effect("names a fork macOS and Windows build T3 Code (Limix)", () => {
     const forkTag = "v0.1.18-nightly.20261220.6504-codeup";
     const previousTag = process.env.T3CODE_FORK_RELEASE_TAG;
     process.env.T3CODE_FORK_RELEASE_TAG = forkTag;
     return Effect.gen(function* () {
       assert.equal(resolveDesktopProductName("0.1.18", ""), "T3 Code (Beta)");
-      assert.equal(resolveDesktopProductName("0.1.18", forkTag), "T3 Code (Codeup)");
-      assert.equal(resolveDesktopDisplayName("0.1.18", forkTag), "T3 Code (Codeup)");
+      assert.equal(resolveDesktopProductName("0.1.18", forkTag), "T3 Code (Limix)");
+      assert.equal(resolveDesktopDisplayName("0.1.18", forkTag), "T3 Code (Limix)");
       assert.equal(resolveDesktopDisplayName("0.1.18", ""), "T3 Code (Beta)");
       assert.equal(
         resolveDesktopDisplayName("0.1.18-nightly.20261220.6504", forkTag),
@@ -450,17 +450,17 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         undefined,
       );
 
-      assert.equal(macConfig.productName, "T3 Code (Codeup)");
-      assert.equal(winConfig.productName, "T3 Code (Codeup)");
+      assert.equal(macConfig.productName, "T3 Code (Limix)");
+      assert.equal(winConfig.productName, "T3 Code (Limix)");
       assert.equal(
         (macConfig.mac as { extendInfo: { CFBundleName: string; CFBundleDisplayName: string } })
           .extendInfo.CFBundleName,
-        "T3 Code (Codeup)",
+        "T3 Code (Limix)",
       );
       assert.equal(
         (macConfig.mac as { extendInfo: { CFBundleDisplayName: string } }).extendInfo
           .CFBundleDisplayName,
-        "T3 Code (Codeup)",
+        "T3 Code (Limix)",
       );
     }).pipe(
       Effect.ensuring(

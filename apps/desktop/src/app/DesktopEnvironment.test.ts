@@ -83,8 +83,8 @@ describe("DesktopEnvironment", () => {
         }),
         {
           baseName: "T3 Code",
-          stageLabel: "Codeup",
-          displayName: "T3 Code (Codeup)",
+          stageLabel: "Limix",
+          displayName: "T3 Code (Limix)",
         },
       );
       assert.equal(
