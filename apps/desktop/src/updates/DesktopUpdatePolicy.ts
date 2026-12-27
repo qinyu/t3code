@@ -36,9 +36,17 @@ export const unmanagedUpdatePolicy: UpdatePolicy = {
   message: null,
 };
 
+const pinnedLocalUpdatePolicy: UpdatePolicy = {
+  mode: "off",
+  feedUrl: undefined,
+  allowNightly: false,
+  message:
+    "This T3 Code build is pinned and managed locally. Automatic updates and update checks are disabled; agent version checks stay enabled.",
+};
+
 function resolveUpdatePolicy(document: ManagedPolicyDocument | undefined): UpdatePolicy {
   const updates = document?.limits?.updates;
-  if (document === undefined || updates === undefined) return unmanagedUpdatePolicy;
+  if (document === undefined || updates === undefined) return pinnedLocalUpdatePolicy;
   return {
     mode: updates.mode,
     feedUrl: updates.feedUrl,

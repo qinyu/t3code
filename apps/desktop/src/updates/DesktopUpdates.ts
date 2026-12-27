@@ -49,20 +49,6 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import {
-  checkForkDmgUpdate,
-  downloadForkDmgUpdate,
-  forkUpdateTempRoot,
-  installForkDmgUpdate,
-  installForkWindowsNsisUpdate,
-  quitAfterForkInstall,
-} from "./forkDmgUpdater.ts";
-import {
-  forkOfferIsNewerThanBuild,
-  readForkUpdateBuildConfig,
-  shouldUseForkUpdates,
-  type ForkDmgOffer,
-} from "./forkDmgUpdate.ts";
-import {
   normalizeDesktopUpdateReleaseNotes,
   releaseNotesOfOfferedVersion,
 } from "./releaseNotes.ts";
@@ -209,20 +195,6 @@ export class DesktopUpdateUnexpectedActionError extends Schema.TaggedError<Deskt
 ) {
   override get message(): string {
     return `Desktop update ${this.action} action failed unexpectedly.`;
-  }
-}
-
-class DesktopForkUpdateError extends Schema.TaggedError<DesktopForkUpdateError>()(
-  "DesktopForkUpdateError",
-  {
-    operation: Schema.Literals(["check", "download", "install"]),
-    cause: Schema.Defect(),
-  },
-) {
-  override get message(): string {
-    return this.cause instanceof Error
-      ? this.cause.message
-      : `Fork update ${this.operation} failed.`;
   }
 }
 
@@ -463,7 +435,6 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
-  const effectContext = yield* Effect.context<never>();
   // Any user can set the mock flag, so it never replaces an administrator's update source.
   const mockUpdates = config.mockUpdates && policy.message === null;
 
@@ -478,7 +449,6 @@ export const make = Effect.gen(function* () {
   const notAppliedVersionRef = yield* Ref.make(Option.none<string>());
   let previousInstallTarget: string | undefined;
   const downloadedFileRef = yield* Ref.make(Option.none<string>());
-  const forkOfferRef = yield* Ref.make(Option.none<ForkDmgOffer>());
   // The release a track switch's database check cleared. A build crosses to another track only
   // through such a switch, and never below that release: version order alone cannot tell whether
   // a Stable knows a Nightly's migrations.
@@ -543,14 +513,6 @@ export const make = Effect.gen(function* () {
     appUpdateYmlConfig,
     (feed) => feed.provider === "github" && feed.owner === "pingdotgg" && feed.repo === "t3code",
   );
-  const forkUpdateConfig = readForkUpdateBuildConfig();
-  const forkUpdatesEnabled = shouldUseForkUpdates(
-    forkUpdateConfig,
-    mockUpdates,
-    policy.feedUrl,
-    environment.platform,
-    environment.runtimeInfo.appArch,
-  );
   // AUR also unpacks AppImages. Leave system-owned copies to their package manager.
   const userId = yield* HostProcess.UserId;
   const manualInstall =
@@ -580,10 +542,7 @@ export const make = Effect.gen(function* () {
         manualInstall,
         disabledByEnv: config.disableAutoUpdate,
         hasUpdateFeedConfig:
-          Option.isSome(appUpdateYmlConfig) ||
-          mockUpdates ||
-          policy.feedUrl !== undefined ||
-          forkUpdatesEnabled,
+          Option.isSome(appUpdateYmlConfig) || mockUpdates || policy.feedUrl !== undefined,
       }),
     );
   });
@@ -600,11 +559,8 @@ export const make = Effect.gen(function* () {
   const offerable = (version: string, state: DesktopUpdateState) =>
     Ref.get(releaseFloorRef).pipe(
       Effect.map((floor) => {
-        if (!forkUpdatesEnabled && desktopUpdateChannelOf(version) !== state.channel) return false;
+        if (desktopUpdateChannelOf(version) !== state.channel) return false;
         if (Option.isSome(floor) && compareSemverVersions(version, floor.value) < 0) return false;
-        if (forkUpdatesEnabled && forkUpdateConfig !== null) {
-          return forkOfferIsNewerThanBuild(version, forkUpdateConfig.releaseTag);
-        }
         // Manual checks follow the saved track without a reinstall or a downgrade.
         if (manualInstall) return compareSemverVersions(version, environment.appVersion) > 0;
         return (
@@ -618,12 +574,7 @@ export const make = Effect.gen(function* () {
   const noOfferState = (state: DesktopUpdateState, checkedAt: string) =>
     Effect.map(Ref.get(releaseFloorRef), (floor) => {
       const buildChannel = desktopUpdateChannelOf(environment.appVersion);
-      if (
-        forkUpdatesEnabled ||
-        manualInstall ||
-        Option.isSome(floor) ||
-        buildChannel === state.channel
-      ) {
+      if (manualInstall || Option.isSome(floor) || buildChannel === state.channel) {
         return reduceDesktopUpdateStateOnNoUpdate(state, checkedAt);
       }
       const blocked = channelBlockedReason(buildChannel);
@@ -743,67 +694,6 @@ export const make = Effect.gen(function* () {
         yield* setState(reduceDesktopUpdateStateOnCheckStart(state, yield* currentIsoTimestamp));
       }
       yield* logUpdaterInfo("checking for updates", { reason });
-
-      if (forkUpdatesEnabled && forkUpdateConfig !== null) {
-        return yield* Effect.tryPromise({
-          try: () =>
-            checkForkDmgUpdate({
-              config: forkUpdateConfig,
-              currentVersion: forkUpdateConfig.releaseTag,
-              platform: environment.platform,
-              arch: environment.runtimeInfo.appArch,
-            }),
-          catch: (cause) => new DesktopForkUpdateError({ operation: "check", cause }),
-        }).pipe(
-          Effect.flatMap((offer) =>
-            Effect.gen(function* () {
-              yield* Ref.set(lastCheckFailedRef, false);
-              yield* Ref.set(forkOfferRef, Option.fromNullishOr(offer ?? undefined));
-              const checkedAt = yield* currentIsoTimestamp;
-              const current = yield* Ref.get(updateStateRef);
-              if (offer === null || !(yield* offerable(offer.version, current))) {
-                yield* setState(yield* noOfferState(current, checkedAt));
-                return true;
-              }
-              const { releaseNotes, omittedReleaseCount } = normalizeDesktopUpdateReleaseNotes(
-                offer.releaseNotes,
-                offer.version,
-                current.channel,
-              );
-              yield* setState(
-                reduceDesktopUpdateStateOnUpdateAvailable(
-                  current,
-                  offer.version,
-                  checkedAt,
-                  releaseNotes,
-                  omittedReleaseCount,
-                ),
-              );
-              yield* logUpdaterInfo("update available", { version: offer.version });
-              return true;
-            }),
-          ),
-          Effect.catch((cause) =>
-            Effect.gen(function* () {
-              yield* Ref.set(lastCheckFailedRef, true);
-              const failedAt = yield* currentIsoTimestamp;
-              yield* updateState((current) =>
-                current.status === "available" || current.status === "manual"
-                  ? { ...current, checkedAt: failedAt }
-                  : reduceDesktopUpdateStateOnCheckFailure(
-                      current,
-                      "Could not check for updates.",
-                      failedAt,
-                    ),
-              );
-              yield* logUpdaterWarning("fork update check failed", {
-                cause: describeUpdateErrorCause(cause.cause),
-              });
-              return true;
-            }),
-          ),
-        );
-      }
 
       // The release a guarded switch cleared stays on offer until this build leaves its track.
       const switchPending =
@@ -929,85 +819,6 @@ export const make = Effect.gen(function* () {
     const offered = yield* Ref.get(updateStateRef);
     let state = offered;
     return yield* Effect.gen(function* () {
-      if (forkUpdatesEnabled && forkUpdateConfig !== null) {
-        if (source === "explicit") {
-          yield* logUpdaterInfo("checking for updates", { reason: "download" });
-          const refreshed = yield* Effect.tryPromise({
-            try: () =>
-              checkForkDmgUpdate({
-                config: forkUpdateConfig,
-                currentVersion: forkUpdateConfig.releaseTag,
-                platform: environment.platform,
-                arch: environment.runtimeInfo.appArch,
-              }),
-            catch: (cause) => new DesktopForkUpdateError({ operation: "check", cause }),
-          }).pipe(
-            Effect.map((offer) => Option.fromNullishOr(offer ?? undefined)),
-            Effect.catch(() => Ref.get(forkOfferRef)),
-          );
-          yield* Ref.set(forkOfferRef, refreshed);
-        }
-        state = yield* Ref.get(updateStateRef);
-        const offer = Option.getOrNull(yield* Ref.get(forkOfferRef));
-        if (offer === null || state.availableVersion === null) {
-          yield* failDownload("The fork update offer is no longer available.");
-          return { accepted: true, completed: false };
-        }
-        if (state.availableVersion !== offer.version) {
-          yield* setState(
-            reduceDesktopUpdateStateOnUpdateAvailable(
-              state,
-              offer.version,
-              yield* currentIsoTimestamp,
-            ),
-          );
-          state = yield* Ref.get(updateStateRef);
-        }
-        const attemptPath = environment.path.join(
-          updateRestartMarkerDir,
-          `desktop-update-download-${state.channel}`,
-        );
-        const recorded = yield* updateDownloadAttempts(attemptPath, offer.version, source);
-        if (!recorded && source === "background") {
-          return { accepted: false, completed: false };
-        }
-        yield* setState(reduceDesktopUpdateStateOnDownloadStart(state));
-        yield* logUpdaterInfo("downloading update");
-        const downloaded = yield* Effect.tryPromise({
-          try: () =>
-            downloadForkDmgUpdate({
-              offer,
-              tempRoot: forkUpdateTempRoot(),
-              onProgress: (percent) => {
-                void Effect.runPromiseWith(effectContext)(
-                  updateState((current) =>
-                    shouldBroadcastDownloadProgress(current, percent)
-                      ? reduceDesktopUpdateStateOnDownloadProgress(current, percent)
-                      : current,
-                  ),
-                ).catch(() => undefined);
-              },
-            }),
-          catch: (cause) => new DesktopForkUpdateError({ operation: "download", cause }),
-        }).pipe(
-          Effect.catch((cause) =>
-            Effect.gen(function* () {
-              yield* updateState((current) =>
-                reduceDesktopUpdateStateOnDownloadFailure(current, cause.message),
-              );
-              yield* logUpdaterWarning("fork update download failed", {
-                cause: describeUpdateErrorCause(cause.cause),
-              });
-              return null;
-            }),
-          ),
-        );
-        if (downloaded === null) return { accepted: true, completed: false };
-        yield* Ref.set(downloadedFileRef, Option.some(downloaded.dmgPath));
-        yield* setState(reduceDesktopUpdateStateOnDownloadComplete(state, offer.version));
-        yield* updateDownloadAttempts(attemptPath, offer.version, "complete");
-        return { accepted: true, completed: true };
-      }
       if (source === "explicit") {
         // electron-updater downloads what its last check found, which can be hours old.
         yield* logUpdaterInfo("checking for updates", { reason: "download" });
@@ -1329,7 +1140,7 @@ export const make = Effect.gen(function* () {
           preparingInstall = preparation;
           const [prepared] = yield* Effect.all(
             [
-              Effect.exit(forkUpdatesEnabled ? Effect.void : electronUpdater.prepareInstall),
+              Effect.exit(electronUpdater.prepareInstall),
               Effect.forEach(
                 instances,
                 (instance) =>
@@ -1350,37 +1161,6 @@ export const make = Effect.gen(function* () {
           if (Option.isSome(preparation.error)) {
             yield* handleUpdaterError(preparation.error.value);
             return { accepted: true, completed: false, failed: true };
-          }
-          if (forkUpdatesEnabled) {
-            const downloaded = yield* Ref.get(downloadedFileRef);
-            if (Option.isNone(downloaded)) {
-              yield* recoverFailedInstall("The downloaded update file is gone.");
-              return { accepted: true, completed: false, failed: true };
-            }
-            const installed = yield* Effect.tryPromise({
-              try: () =>
-                environment.platform === "win32"
-                  ? installForkWindowsNsisUpdate({
-                      installerPath: downloaded.value,
-                      executablePath: process.execPath,
-                      isPackaged: environment.isPackaged,
-                      isDevelopment: environment.isDevelopment,
-                    })
-                  : installForkDmgUpdate({
-                      dmgPath: downloaded.value,
-                      executablePath: process.execPath,
-                      isPackaged: environment.isPackaged,
-                      isDevelopment: environment.isDevelopment,
-                      tempRoot: forkUpdateTempRoot(),
-                    }),
-              catch: (cause) => new DesktopForkUpdateError({ operation: "install", cause }),
-            }).pipe(
-              Effect.as(true),
-              Effect.catch((cause) => recoverFailedInstall(cause.message).pipe(Effect.as(false))),
-            );
-            if (!installed) return { accepted: true, completed: false, failed: true };
-            yield* Effect.sync(() => quitAfterForkInstall());
-            return { accepted: true, completed: false, failed: false };
           }
           yield* electronUpdater.quitAndInstall({
             isSilent: true,
@@ -1878,11 +1658,6 @@ export const make = Effect.gen(function* () {
         return;
       }
       yield* Ref.set(updaterConfiguredRef, true);
-
-      if (forkUpdatesEnabled) {
-        yield* startUpdatePollers;
-        return;
-      }
 
       yield* electronUpdater.setAutoDownload(false);
       yield* electronUpdater.setAutoInstallOnAppQuit(false);

@@ -2964,7 +2964,7 @@ export function resolveDesktopProductName(
     return "T3 Code (Nightly)";
   }
   if (forkReleaseTag.endsWith("-codeup")) {
-    return "T3 Code (Codeup)";
+    return "T3 Code (Limix)";
   }
   return desktopPackageJson.productName ?? "T3 Code";
 }

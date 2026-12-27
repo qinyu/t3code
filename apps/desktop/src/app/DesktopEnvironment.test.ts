@@ -83,8 +83,8 @@ describe("DesktopEnvironment", () => {
         }),
         {
           baseName: "T3 Code",
-          stageLabel: "Codeup",
-          displayName: "T3 Code (Codeup)",
+          stageLabel: "Limix",
+          displayName: "T3 Code (Limix)",
         },
       );
       assert.equal(
@@ -102,6 +102,17 @@ describe("DesktopEnvironment", () => {
         }).displayName,
         "T3 Code (Nightly)",
       );
+    }),
+  );
+
+  it.effect("ignores a relative XDG_CONFIG_HOME", () =>
+    Effect.gen(function* () {
+      const environment = yield* makeEnvironment(
+        { platform: "linux", homeDirectory: "/home/alice" },
+        { XDG_CONFIG_HOME: "config" },
+      );
+
+      assert.equal(environment.appDataDirectory, "/home/alice/.config");
     }),
   );
 });

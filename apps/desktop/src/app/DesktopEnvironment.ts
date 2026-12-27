@@ -113,7 +113,7 @@ function resolveDesktopAppStageLabel(input: {
   }
 
   const forkReleaseTag = (input.forkReleaseTag ?? bakedForkReleaseTag()).trim();
-  return forkReleaseTag.endsWith("-codeup") ? "Codeup" : "Beta";
+  return forkReleaseTag.endsWith("-codeup") ? "Limix" : "Beta";
 }
 
 export function resolveDesktopAppBranding(input: {
