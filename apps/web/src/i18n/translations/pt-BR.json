@@ -10881,6 +10881,8 @@
   "bd4222786f070821": "Exclui as capturas do navegador salvas após esta quantidade de dias. Links de capturas mais antigas deixarão de abrir.",
   "2c7c50c2fa083703": "Excluir logs rotacionados antigos",
   "9b4cb2120752a649": "Exclui os arquivos de log rotacionados inativos após esta quantidade de dias. Os logs atuais são mantidos.",
+  "29cee718d508408c": "Delete old archived threads",
+  "1886fd371681d9d0": "Delete archived threads after this many days. Pinned and active threads are kept.",
   "80d58a3fd4e4212a": "Projeto",
   "de770505be25f1ff": "Pasta",
   "ada7b9a4d96959d2": "Thread",
