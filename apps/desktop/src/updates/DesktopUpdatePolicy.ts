@@ -36,7 +36,7 @@ export const unmanagedUpdatePolicy: UpdatePolicy = {
   message: null,
 };
 
-export const pinnedLocalUpdatePolicy: UpdatePolicy = {
+const pinnedLocalUpdatePolicy: UpdatePolicy = {
   mode: "off",
   feedUrl: undefined,
   allowNightly: false,
