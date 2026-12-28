@@ -23,6 +23,7 @@ import {
   BuildCommandFailedError,
   readWorkspaceConfig,
   createBuildConfig,
+  resolveDesktopAppId,
   resolveDesktopDisplayName,
   resolveDesktopProductName,
   DESKTOP_FILE_EXCLUSIONS,
@@ -422,6 +423,12 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     const previousTag = process.env.T3CODE_FORK_RELEASE_TAG;
     process.env.T3CODE_FORK_RELEASE_TAG = forkTag;
     return Effect.gen(function* () {
+      assert.equal(resolveDesktopAppId("0.1.18", ""), "com.t3tools.t3code");
+      assert.equal(resolveDesktopAppId("0.1.18", forkTag), "com.t3tools.t3code.limix");
+      assert.equal(
+        resolveDesktopAppId("0.1.18-nightly.20261220.6504", forkTag),
+        "com.t3tools.t3code",
+      );
       assert.equal(resolveDesktopProductName("0.1.18", ""), "T3 Code (Beta)");
       assert.equal(resolveDesktopProductName("0.1.18", forkTag), "T3 Code (Limix)");
       assert.equal(resolveDesktopDisplayName("0.1.18", forkTag), "T3 Code (Limix)");
@@ -450,6 +457,8 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         undefined,
       );
 
+      assert.equal(macConfig.appId, "com.t3tools.t3code.limix");
+      assert.equal(winConfig.appId, "com.t3tools.t3code.limix");
       assert.equal(macConfig.productName, "T3 Code (Limix)");
       assert.equal(winConfig.productName, "T3 Code (Limix)");
       assert.equal(

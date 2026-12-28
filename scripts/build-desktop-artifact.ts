@@ -68,6 +68,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
 const DESKTOP_APP_ID = "com.t3tools.t3code";
+const FORK_DESKTOP_APP_ID = "com.t3tools.t3code.limix";
 const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
@@ -2969,6 +2970,19 @@ export function resolveDesktopProductName(
   return desktopPackageJson.productName ?? "T3 Code";
 }
 
+export function resolveDesktopAppId(
+  version: string,
+  forkReleaseTag = process.env.T3CODE_FORK_RELEASE_TAG?.trim() ?? "",
+): string {
+  if (resolveDesktopUpdateChannel(version) === "nightly") {
+    return DESKTOP_APP_ID;
+  }
+  if (forkReleaseTag.endsWith("-codeup")) {
+    return FORK_DESKTOP_APP_ID;
+  }
+  return DESKTOP_APP_ID;
+}
+
 export function resolveDesktopDisplayName(
   version: string,
   forkReleaseTag = process.env.T3CODE_FORK_RELEASE_TAG?.trim() ?? "",
@@ -2995,7 +3009,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
 ) {
   const buildConfig: Record<string, unknown> = {
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
-    appId: DESKTOP_APP_ID,
+    appId: resolveDesktopAppId(version),
     productName: resolveDesktopProductName(version),
     artifactName: "T3-Code-${version}-${arch}.${ext}",
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
