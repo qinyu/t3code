@@ -476,9 +476,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }).pipe(
       Effect.ensuring(
         Effect.sync(() => {
-          // oxlint-disable-next-line effecttsgo/process-env-in-effect -- restore the caller environment after the build config reads it
           if (previousTag === undefined) delete process.env.T3CODE_FORK_RELEASE_TAG;
-          // oxlint-disable-next-line effecttsgo/process-env-in-effect -- restore the caller environment after the build config reads it
           else process.env.T3CODE_FORK_RELEASE_TAG = previousTag;
         }),
       ),
